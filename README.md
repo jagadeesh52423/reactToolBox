@@ -86,6 +86,12 @@ Convert between CSV, JSON, and YAML:
 - **Table Preview**: View parsed data in a sortable table
 - **Multi-format Output**: Export as JSON, YAML, or reformatted CSV
 
+### ┼ **Text Table Editor**
+Edit plain-text tables:
+- **Paste & Parse**: Box-drawing (┌─┬─┐), ASCII (+---+), and Markdown tables, including multi-line cells
+- **Grid Editing**: Insert, delete, and move rows; insert, delete, and rename columns
+- **Regenerated Output**: Auto-sized box-drawing, ASCII, Markdown, or CSV with one-click copy
+
 ### 📝 **Markdown Preview**
 Live Markdown editor with instant preview:
 - **Split Pane**: Side-by-side editing and rendered output
@@ -176,6 +182,7 @@ src/
 │   ├── regexTester/             # Regex Tester
 │   ├── svgEditor/               # SVG Editor
 │   ├── textCompare/             # Text Compare
+│   ├── textTable/               # Text Table Editor
 │   ├── textUtilities/           # Text Utilities
 │   ├── timestampConverter/      # Timestamp Converter
 │   └── uuidGenerator/           # UUID Generator

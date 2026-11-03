@@ -13,6 +13,7 @@ const TOOL_ROUTES: string[] = [
   '/mermaidEditor',
   '/regexTester',
   '/textCompare',
+  '/textTable',
   '/textUtilities',
   '/timestampConverter',
   '/uuidGenerator',

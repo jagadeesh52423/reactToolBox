@@ -36,6 +36,13 @@ export const tools: Tool[] = [
     category: 'Data & JSON',
   },
   {
+    name: 'Text Table Editor',
+    path: '/textTable',
+    description: 'Edit box-drawing, ASCII, or Markdown text tables in a grid',
+    icon: '┼',
+    category: 'Data & JSON',
+  },
+  {
     name: 'Text Compare',
     path: '/textCompare',
     description: 'Compare two text snippets and see their differences',
