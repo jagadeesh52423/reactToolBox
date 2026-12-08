@@ -1,7 +1,7 @@
 'use client';
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import { useTextCompare } from '../hooks/useTextCompare';
-import { DiffType } from '../models/DiffModels';
+import { CompareMode, DiffType } from '../models/DiffModels';
 import { useFileIO } from '@/hooks/useFileIO';
 import { TextInputPanel } from './TextInputPanel';
 import { CompareControls } from './CompareControls';
@@ -41,6 +41,7 @@ This is a new line added to the right text.`;
  * - Components: Focused UI components with single responsibilities
  */
 const TextDiffViewer: React.FC = () => {
+  const [compareMode, setCompareMode] = useState(CompareMode.WORD);
   const {
     leftText,
     rightText,
@@ -114,6 +115,8 @@ const TextDiffViewer: React.FC = () => {
             onSwap={swapTexts}
             onReset={resetTexts}
             options={options}
+            compareMode={compareMode}
+            onCompareModeChange={setCompareMode}
             onOptionsChange={updateOptions}
             disabled={!leftText && !rightText}
           />
@@ -135,7 +138,7 @@ const TextDiffViewer: React.FC = () => {
 
           {/* Diff Result */}
           {showDiff && diffResult && (
-            <DiffResultDisplay diffResult={diffResult} compareService={compareService} />
+            <DiffResultDisplay diffResult={diffResult} compareService={compareService} compareMode={compareMode} />
           )}
         </div>
       </main>

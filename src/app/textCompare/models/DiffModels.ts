@@ -1,6 +1,12 @@
 /**
  * Enum for diff line types
  */
+export enum CompareMode {
+  LINE = 'line',
+  WORD = 'word',
+  CHAR = 'char',
+}
+
 export enum DiffType {
   ADDED = 'added',
   REMOVED = 'removed',

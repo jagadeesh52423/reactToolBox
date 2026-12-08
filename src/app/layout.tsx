@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import "./globals.css";
 import { ThemeScript } from "@/components/ThemeScript";
 import { ThemeProvider } from "@/contexts/ThemeContext";
@@ -47,12 +48,12 @@ export default function RootLayout({
       <body className="antialiased">
         <ThemeProvider>
           <div className="w-full min-h-screen flex flex-col">
-            <header className="px-6 py-4 flex justify-between items-center border-b border-gray-200 dark:border-gray-800 bg-white/80 dark:bg-gray-900/80 backdrop-blur-sm sticky top-0 z-50">
+            <header className="px-4 sm:px-6 py-4 gap-3 flex justify-between items-center border-b border-gray-200 dark:border-gray-800 bg-white/80 dark:bg-gray-900/80 backdrop-blur-sm sticky top-0 z-50">
               <div>
-                <h1 className="text-2xl font-bold">
-                  <a href="/" className="hover:text-blue-500 transition-colors">React ToolBox</a>
-                </h1>
-                <p className="text-sm text-gray-600 dark:text-gray-400">Developer tools for everyday tasks</p>
+                <div className="text-lg sm:text-2xl font-bold">
+                  <Link href="/" className="hover:text-blue-500 transition-colors">React ToolBox</Link>
+                </div>
+                <p className="hidden sm:block text-sm text-gray-600 dark:text-gray-400">Developer tools for everyday tasks</p>
               </div>
               <ThemeToggle />
             </header>

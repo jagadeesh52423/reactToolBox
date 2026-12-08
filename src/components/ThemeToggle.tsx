@@ -51,13 +51,14 @@ export function ThemeToggle() {
                     key={option.value}
                     onClick={() => setTheme(option.value)}
                     className={`
-                        flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-sm font-medium
+                        min-h-11 min-w-11 justify-center flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-sm font-medium
                         transition-all duration-200
                         ${theme === option.value
                             ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm'
                             : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
                         }
                     `}
+                    aria-label={`${option.label} theme`}
                     aria-pressed={theme === option.value}
                     title={`${option.label} theme`}
                 >

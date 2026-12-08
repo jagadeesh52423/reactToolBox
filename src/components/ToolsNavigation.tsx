@@ -1,8 +1,7 @@
 'use client';
-import React, { useState, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
 
 export type ToolCategory = 'Data & JSON' | 'Text' | 'Web & Code' | 'Design & Visual' | 'Utilities';
 
@@ -126,31 +125,27 @@ export const categoryOrder: ToolCategory[] = [
 interface ToolsNavigationProps {
   showTitle?: boolean;
   vertical?: boolean;
+  onNavigate?: () => void;
 }
 
-const ToolsNavigation: React.FC<ToolsNavigationProps> = ({ showTitle = true, vertical = true }) => {
+const ToolsNavigation: React.FC<ToolsNavigationProps> = ({ showTitle = true, vertical = true, onNavigate }) => {
   const pathname = usePathname();
   const [search, setSearch] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const focusSearch = useCallback(() => {
-    searchInputRef.current?.focus();
-  }, []);
-
-  useKeyboardShortcut('k', focusSearch, { ctrl: true });
-
   const filteredTools = useMemo(() => {
     if (!search.trim()) return tools;
-    const query = search.toLowerCase();
+    const query = search.trim().toLowerCase();
     return tools.filter(
       (t) =>
         t.name.toLowerCase().includes(query) ||
-        t.description.toLowerCase().includes(query)
+        t.description.toLowerCase().includes(query) ||
+        t.category.toLowerCase().includes(query)
     );
   }, [search]);
 
   return (
-    <nav className={`${showTitle ? 'p-4' : 'p-0'} rounded-lg`}>
+    <nav aria-label="Developer tools" className={`${showTitle ? 'p-4' : 'p-0'} rounded-lg`}>
       {showTitle && <h2 className="text-lg font-bold mb-3">Available Tools</h2>}
 
       {/* Sidebar Search */}
@@ -158,16 +153,18 @@ const ToolsNavigation: React.FC<ToolsNavigationProps> = ({ showTitle = true, ver
         <div className="relative mb-3 px-1">
           <input
             ref={searchInputRef}
-            type="text"
+            type="search"
+            aria-label="Search tools"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search tools... (Ctrl+K)"
-            className="w-full px-3 py-1.5 text-sm rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            placeholder="Search tools…"
+            className="w-full pl-3 pr-11 py-2.5 text-sm rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
           {search && (
             <button
-              onClick={() => setSearch('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-sm"
+              aria-label="Clear tool search"
+              onClick={() => { setSearch(''); searchInputRef.current?.focus(); }}
+              className="absolute right-1 h-10 w-10 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-sm"
             >
               ✕
             </button>
@@ -178,7 +175,7 @@ const ToolsNavigation: React.FC<ToolsNavigationProps> = ({ showTitle = true, ver
       <div className={vertical ? 'flex flex-col gap-1' : 'grid grid-cols-2 md:grid-cols-3 gap-3'}>
         {filteredTools.length === 0 && (
           <div className="text-sm text-gray-500 dark:text-gray-400 px-3 py-2">
-            No tools found
+            No tools found. Try a name or category.
           </div>
         )}
         {filteredTools.map((tool) => {
@@ -187,15 +184,17 @@ const ToolsNavigation: React.FC<ToolsNavigationProps> = ({ showTitle = true, ver
             <Link
               key={tool.path}
               href={tool.path}
+              onClick={onNavigate}
+              aria-current={isActive ? 'page' : undefined}
               title={tool.description}
-              className={`py-2 px-3 rounded-lg transition-colors flex items-center gap-2 ${
+              className={`min-h-11 py-2 px-3 rounded-lg transition-colors flex items-center gap-2 ${
                 isActive
-                  ? 'bg-blue-500 text-white'
+                  ? 'bg-blue-600 text-white'
                   : 'bg-white dark:bg-gray-700 hover:bg-blue-100 dark:hover:bg-gray-600'
               }`}
             >
-              <div className="text-xl font-mono">{tool.icon}</div>
-              <div className="font-medium">{tool.name}</div>
+              <div className="w-8 shrink-0 text-center text-lg font-mono">{tool.icon}</div>
+              <div className="text-sm font-medium">{tool.name}</div>
             </Link>
           );
         })}

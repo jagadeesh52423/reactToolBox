@@ -1,6 +1,7 @@
 import { ITextDiffAlgorithm } from '../algorithms/ITextDiffAlgorithm';
 import { LineDiffAlgorithm } from '../algorithms/LineDiffAlgorithm';
 import { WordDiffProcessor } from '../algorithms/WordDiffProcessor';
+import { CharDiffProcessor } from '../algorithms/CharDiffProcessor';
 import { DiffResult, DiffStatistics, DiffOptions, WordDiffResult, DiffType } from '../models/DiffModels';
 
 /**
@@ -11,10 +12,12 @@ import { DiffResult, DiffStatistics, DiffOptions, WordDiffResult, DiffType } fro
 export class TextCompareService {
   private diffAlgorithm: ITextDiffAlgorithm;
   private wordDiffProcessor: WordDiffProcessor;
+  private charDiffProcessor: CharDiffProcessor;
 
   constructor(algorithm?: ITextDiffAlgorithm) {
     this.diffAlgorithm = algorithm || new LineDiffAlgorithm();
     this.wordDiffProcessor = new WordDiffProcessor();
+    this.charDiffProcessor = new CharDiffProcessor();
   }
 
   /**
@@ -31,6 +34,10 @@ export class TextCompareService {
     return this.wordDiffProcessor.computeWordDiff(leftLine, rightLine);
   }
 
+  public compareChars(leftLine: string, rightLine: string): WordDiffResult {
+    return this.charDiffProcessor.computeCharDiff(leftLine, rightLine);
+  }
+
   /**
    * Calculates statistics about the diff
    */
@@ -43,7 +50,6 @@ export class TextCompareService {
     const modified = diffResult.left.filter((line) => line.type === DiffType.CHANGED).length;
     const unchanged = diffResult.left.filter((line) => line.type === DiffType.UNCHANGED).length;
 
-    const totalChanges = added + removed + modified;
     const totalLines = Math.max(leftLines.length, rightLines.length);
     const similarity = totalLines > 0 ? ((unchanged / totalLines) * 100) : 100;
 
