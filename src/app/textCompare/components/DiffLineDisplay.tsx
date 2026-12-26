@@ -1,75 +1,82 @@
 'use client';
+
 import React from 'react';
 import { DiffLine, DiffType, WordDiff } from '../models/DiffModels';
 
 interface DiffLineDisplayProps {
   line: DiffLine;
-  wordDiff?: WordDiff[];
+  side: 'left' | 'right';
+  inlineDiff?: WordDiff[];
+  lineNumbers?: [number, number];
+  wrapLines: boolean;
+  showWhitespace: boolean;
 }
 
-/**
- * Component for displaying a single diff line
- * Follows Single Responsibility Principle
- */
-export const DiffLineDisplay: React.FC<DiffLineDisplayProps> = ({ line, wordDiff }) => {
-  const getBackgroundColor = (type: DiffType): string => {
-    switch (type) {
-      case DiffType.ADDED:
-        return 'bg-green-100 dark:bg-green-900/30';
-      case DiffType.REMOVED:
-        return 'bg-red-100 dark:bg-red-900/30';
-      case DiffType.CHANGED:
-        return 'bg-yellow-100 dark:bg-yellow-900/30';
-      case DiffType.PLACEHOLDER:
-        return 'bg-gray-50 dark:bg-slate-800/50';
-      default:
-        return 'dark:bg-slate-900/20';
-    }
-  };
+const removed = {
+  marker: '-',
+  label: 'Removed',
+  line: 'bg-red-50 text-red-950 dark:bg-red-950/50 dark:text-red-100',
+  inline: 'rounded-sm bg-red-200 dark:bg-red-800',
+};
 
-  const getTextColor = (type: DiffType): string => {
-    switch (type) {
-      case DiffType.ADDED:
-        return 'text-green-800 dark:text-green-300';
-      case DiffType.REMOVED:
-        return 'text-red-800 dark:text-red-300';
-      case DiffType.CHANGED:
-        return 'text-yellow-800 dark:text-yellow-300';
-      default:
-        return 'text-gray-800 dark:text-slate-300';
-    }
-  };
+const added = {
+  marker: '+',
+  label: 'Added',
+  line: 'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/50 dark:text-emerald-100',
+  inline: 'rounded-sm bg-emerald-200 dark:bg-emerald-800',
+};
 
-  const bgColor = getBackgroundColor(line.type);
-  const textColor = getTextColor(line.type);
+const MAX_WHITESPACE_MARKUP_LENGTH = 4096;
+const MAX_WHITESPACE_MARKERS = 128;
+const WHITESPACE_RUN = /([ \u00a0]+|\t)/g;
+
+export const lineNumberClass = 'w-[var(--diff-line-number-width)] shrink-0 select-none px-1 text-right text-xs leading-5 tabular-nums text-slate-500 dark:text-slate-400';
+
+export function DiffLineDisplay({ line, side, inlineDiff, lineNumbers, showWhitespace, wrapLines }: DiffLineDisplayProps) {
+  const change = line.type === DiffType.CHANGED
+    ? side === 'left' ? removed : added
+    : line.type === DiffType.REMOVED ? removed
+      : line.type === DiffType.ADDED ? added : undefined;
+  const background = change?.line ?? (line.type === DiffType.PLACEHOLDER
+    ? 'bg-slate-100/70 dark:bg-slate-800/70'
+    : 'bg-white dark:bg-slate-900');
+  const decorateWhitespace = showWhitespace && line.text.length <= MAX_WHITESPACE_MARKUP_LENGTH
+    && (line.text.match(WHITESPACE_RUN)?.length ?? 0) <= MAX_WHITESPACE_MARKERS;
 
   return (
-    <div className={`py-1 ${bgColor} ${textColor} px-2 font-mono whitespace-pre-wrap break-all flex border-b border-gray-100 dark:border-slate-700/50 last:border-b-0`}>
-      {line.lineNumber > 0 && (
-        <div className="w-10 flex-shrink-0 text-gray-400 dark:text-slate-600 text-xs mr-2 text-right pr-2 border-r border-gray-300 dark:border-slate-700">
-          {line.lineNumber}
-        </div>
-      )}
-      <div className="flex-grow">
-        {wordDiff ? (
-          // Render word-level/char-level diff
-          wordDiff.map((token, index) => (
-            <span
-              key={index}
-              className={
-                token.type === 'changed'
-                  ? 'bg-yellow-300 dark:bg-yellow-600/70 text-yellow-900 dark:text-yellow-100 font-semibold px-0.5 rounded'
-                  : ''
-              }
-            >
-              {token.text}
-            </span>
-          ))
-        ) : (
-          // Render plain line
-          line.text || <span className="text-gray-400 dark:text-slate-600 italic">(empty line)</span>
-        )}
-      </div>
+    <div className={`flex min-w-0 items-start py-1 pr-2 font-mono text-xs leading-5 sm:text-sm ${background}`}>
+      {(lineNumbers ?? [line.lineNumber]).map((number, index) => (
+        <span className={lineNumberClass} key={index}>{number || ''}</span>
+      ))}
+      <span className="w-5 shrink-0 select-none text-center font-bold" aria-hidden="true">{change?.marker}</span>
+      {change && <span className="sr-only">{change.label} </span>}
+      <span className={`min-w-0 flex-1 [tab-size:4] ${wrapLines ? 'whitespace-break-spaces [overflow-wrap:anywhere]' : 'overflow-x-auto whitespace-pre'}`}>
+        {inlineDiff ? inlineDiff.map((token, index) => (
+          <span key={index} className={token.type === 'changed' ? change?.inline : undefined}>
+            {decorateWhitespace ? markWhitespace(token.text) : token.text}
+          </span>
+        )) : decorateWhitespace ? markWhitespace(line.text) : line.text}
+      </span>
     </div>
   );
-};
+}
+
+function markWhitespace(text: string) {
+  return text.split(WHITESPACE_RUN).map((part, index) => {
+    if (part === '\t') {
+      return (
+        <span key={index} className="relative before:absolute before:left-0 before:select-none before:text-slate-500 before:content-['→'] dark:before:text-slate-400">
+          {part}
+        </span>
+      );
+    }
+    if (part.startsWith(' ') || part.startsWith('\u00a0')) {
+      return (
+        <span key={index} className="text-slate-500 [background-image:radial-gradient(circle_at_center,currentColor_0.6px,transparent_0.8px)] [background-size:1ch_100%] dark:text-slate-400">
+          {part}
+        </span>
+      );
+    }
+    return part;
+  });
+}

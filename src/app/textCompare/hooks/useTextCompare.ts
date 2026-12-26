@@ -1,79 +1,69 @@
 import { useState, useCallback, useMemo } from 'react';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { TextCompareService } from '../services/TextCompareService';
-import { DiffResult, DiffStatistics, DiffOptions } from '../models/DiffModels';
+import type { DiffResult, DiffStatistics, DiffOptions } from '../models/DiffModels';
 
-/**
- * Custom hook for text comparison logic
- * Separates business logic from UI components
- */
-export const useTextCompare = (defaultLeftText: string = '', defaultRightText: string = '') => {
-  const [leftText, setLeftText] = useLocalStorage<string>('reactToolBox_textCompare_left', defaultLeftText);
-  const [rightText, setRightText] = useLocalStorage<string>('reactToolBox_textCompare_right', defaultRightText);
-  const [diffResult, setDiffResult] = useState<DiffResult | null>(null);
-  const [statistics, setStatistics] = useState<DiffStatistics | null>(null);
-  const [showDiff, setShowDiff] = useState<boolean>(false);
+interface Comparison {
+  result: DiffResult;
+  statistics: DiffStatistics;
+}
+
+export const useTextCompare = (defaultLeftText = '', defaultRightText = '') => {
+  const [leftText, saveLeftText] = useLocalStorage('reactToolBox_textCompare_left', defaultLeftText);
+  const [rightText, saveRightText] = useLocalStorage('reactToolBox_textCompare_right', defaultRightText);
+  const [comparison, setComparison] = useState<Comparison | null>(null);
   const [options, setOptions] = useState<DiffOptions>({
     ignoreWhitespace: false,
     ignoreCase: false,
   });
-
-  // Create service instance once
   const compareService = useMemo(() => new TextCompareService(), []);
 
-  // Compute diff
-  const computeDiff = useCallback(() => {
-    const result = compareService.compareTexts(leftText, rightText, options);
-    const stats = compareService.calculateStatistics(result);
+  const compare = useCallback((currentOptions: DiffOptions) => {
+    const result = compareService.compareTexts(leftText, rightText, currentOptions);
+    setComparison({ result, statistics: compareService.calculateStatistics(result) });
+  }, [leftText, rightText, compareService]);
 
-    setDiffResult(result);
-    setStatistics(stats);
-    setShowDiff(true);
-  }, [leftText, rightText, options, compareService]);
+  const computeDiff = useCallback(() => compare(options), [compare, options]);
 
-  // Clear comparison
-  const clearComparison = useCallback(() => {
-    setDiffResult(null);
-    setStatistics(null);
-    setShowDiff(false);
-  }, []);
+  const clearComparison = useCallback(() => setComparison(null), []);
 
-  // Reset texts
+  const setLeftText = useCallback((text: string) => {
+    if (text === leftText) return;
+    saveLeftText(text);
+    clearComparison();
+  }, [leftText, saveLeftText, clearComparison]);
+
+  const setRightText = useCallback((text: string) => {
+    if (text === rightText) return;
+    saveRightText(text);
+    clearComparison();
+  }, [rightText, saveRightText, clearComparison]);
+
   const resetTexts = useCallback(() => {
-    setLeftText('');
-    setRightText('');
+    saveLeftText('');
+    saveRightText('');
     clearComparison();
-  }, [clearComparison]);
+  }, [saveLeftText, saveRightText, clearComparison]);
 
-  // Update options
   const updateOptions = useCallback((newOptions: Partial<DiffOptions>) => {
-    setOptions((prev) => ({ ...prev, ...newOptions }));
-    // Re-compute diff if it's currently showing
-    if (showDiff) {
-      const result = compareService.compareTexts(leftText, rightText, { ...options, ...newOptions });
-      const stats = compareService.calculateStatistics(result);
-      setDiffResult(result);
-      setStatistics(stats);
-    }
-  }, [showDiff, leftText, rightText, options, compareService]);
+    const nextOptions = { ...options, ...newOptions };
+    setOptions(nextOptions);
+    if (comparison) compare(nextOptions);
+  }, [comparison, compare, options]);
 
-  // Swap texts
   const swapTexts = useCallback(() => {
-    setLeftText(rightText);
-    setRightText(leftText);
+    saveLeftText(rightText);
+    saveRightText(leftText);
     clearComparison();
-  }, [leftText, rightText, clearComparison]);
+  }, [saveLeftText, rightText, saveRightText, leftText, clearComparison]);
 
   return {
-    // State
     leftText,
     rightText,
-    diffResult,
-    statistics,
-    showDiff,
+    diffResult: comparison?.result ?? null,
+    statistics: comparison?.statistics ?? null,
+    showDiff: comparison !== null,
     options,
-
-    // Actions
     setLeftText,
     setRightText,
     computeDiff,
@@ -81,6 +71,6 @@ export const useTextCompare = (defaultLeftText: string = '', defaultRightText: s
     resetTexts,
     updateOptions,
     swapTexts,
-    compareService, // Exposed for word-level diff
+    compareService,
   };
 };

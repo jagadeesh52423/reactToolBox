@@ -20,7 +20,8 @@ const DAY_NAMES = [
   'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'
 ];
 
-const SHORT_DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** Indexed by cron day-of-week, where both 0 and 7 are Sunday. */
+const DAY_CODES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 const SHORT_MONTH_NAMES = [
   '', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -41,6 +42,8 @@ const NAMED_MONTHS: Record<string, number> = {
 interface FieldRange {
   min: number;
   max: number;
+  /** `max` is a second name for `min` (day-of-week 7 = Sunday). */
+  wraps?: boolean;
 }
 
 const FIELD_RANGES: Record<string, FieldRange> = {
@@ -49,7 +52,7 @@ const FIELD_RANGES: Record<string, FieldRange> = {
   hour: { min: 0, max: 23 },
   dayOfMonth: { min: 1, max: 31 },
   month: { min: 1, max: 12 },
-  dayOfWeek: { min: 0, max: 6 },
+  dayOfWeek: { min: 0, max: 7, wraps: true },
   year: { min: 1970, max: 2099 },
 };
 
@@ -91,6 +94,8 @@ function replaceNamedValues(field: string, nameMap: Record<string, number>): str
 export function expandField(field: string, range: FieldRange): number[] | null {
   const values = new Set<number>();
   const parts = field.split(',');
+  // `*` and `N/S` stop before a wrapping alias, so `1/2` does not gain Sunday.
+  const openEnd = range.wraps ? range.max - 1 : range.max;
 
   for (const part of parts) {
     const trimmed = part.trim();
@@ -99,7 +104,7 @@ export function expandField(field: string, range: FieldRange): number[] | null {
     if (/^\*\/\d+$/.test(trimmed)) {
       const step = parseInt(trimmed.split('/')[1], 10);
       if (step <= 0) return null;
-      for (let i = range.min; i <= range.max; i += step) {
+      for (let i = range.min; i <= openEnd; i += step) {
         values.add(i);
       }
       continue;
@@ -107,7 +112,7 @@ export function expandField(field: string, range: FieldRange): number[] | null {
 
     // Wildcard: *
     if (trimmed === '*') {
-      for (let i = range.min; i <= range.max; i++) {
+      for (let i = range.min; i <= openEnd; i++) {
         values.add(i);
       }
       continue;
@@ -145,7 +150,7 @@ export function expandField(field: string, range: FieldRange): number[] | null {
       const start = parseInt(startStr, 10);
       const step = parseInt(stepStr, 10);
       if (start < range.min || start > range.max || step <= 0) return null;
-      for (let i = start; i <= range.max; i += step) {
+      for (let i = start; i <= Math.max(start, openEnd); i += step) {
         values.add(i);
       }
       continue;
@@ -164,6 +169,7 @@ export function expandField(field: string, range: FieldRange): number[] | null {
   }
 
   if (values.size === 0) return null;
+  if (range.wraps && values.delete(range.max)) values.add(range.min);
   return Array.from(values).sort((a, b) => a - b);
 }
 
@@ -217,7 +223,10 @@ export function parseCronExpression(expression: string): CronParseResult {
 
   // Replace named values
   month = replaceNamedValues(month, NAMED_MONTHS);
-  dayOfWeek = replaceNamedValues(dayOfWeek, NAMED_DAYS);
+  // SUN is 7 when it ends a range.
+  dayOfWeek = dayOfWeek.replace(/([1-7]|mon|tue|wed|thu|fri|sat)-sun/gi, '$1-7');
+  // 0-7 names Sunday twice; 0-6 is the same week.
+  dayOfWeek = replaceNamedValues(dayOfWeek, NAMED_DAYS).replace(/\b0-7\b/g, '0-6');
 
   const fields: CronFields = { second, minute, hour, dayOfMonth, month, dayOfWeek, year };
 
@@ -254,6 +263,40 @@ export function parseCronExpression(expression: string): CronParseResult {
 }
 
 /**
+ * Parses any step form: `*\/S`, `N/S`, `N-M/S`.
+ * Returns the start token (`*`, `N`, or `N-M`) and the step, or null.
+ */
+function parseStep(field: string): { start: string; step: string } | null {
+  const match = /^(\*|\d+|\d+-\d+)\/(\d+)$/.exec(field);
+  return match ? { start: match[1], step: match[2] } : null;
+}
+
+/** Renders the "starting at ..." clause of a step, empty for `*`. */
+function describeStepStart(start: string, unit: string): string {
+  if (start === '*') return '';
+  if (start.includes('-')) {
+    const [from, to] = start.split('-');
+    return `, from ${unit} ${from} through ${to}`;
+  }
+  return `, starting at ${unit} ${start}`;
+}
+
+function describeNamedField(field: string, names: string[]): string {
+  const labels = field.split(',').map(part => {
+    const [range, step] = part.split('/');
+    const ends = range.split('-').map(token => names[Number(token)] ?? token);
+    const label = (ends[0] === ends[1] ? ends.slice(0, 1) : ends).join('–');
+    return step ? `${label}/${step}` : label;
+  });
+  return [...new Set(labels)].join(', ');
+}
+
+// Explicit ranges remain restrictions even when they cover every value.
+function eitherDayMatches(fields: CronFields): boolean {
+  return !fields.dayOfMonth.startsWith('*') && !fields.dayOfWeek.startsWith('*');
+}
+
+/**
  * Generates a human-readable description of a cron expression.
  */
 function generateDescription(fields: CronFields, fieldCount: CronFieldCount): string {
@@ -261,11 +304,11 @@ function generateDescription(fields: CronFields, fieldCount: CronFieldCount): st
 
   // Seconds part (only for 6/7-field)
   if (fieldCount >= 6 && fields.second !== '0') {
+    const secondStep = parseStep(fields.second);
     if (fields.second === '*') {
       parts.push('Every second');
-    } else if (/^\*\/\d+$/.test(fields.second)) {
-      const step = fields.second.split('/')[1];
-      parts.push(`Every ${step} seconds`);
+    } else if (secondStep) {
+      parts.push(`Every ${secondStep.step} seconds${describeStepStart(secondStep.start, 'second')}`);
     } else {
       parts.push(`At second ${fields.second}`);
     }
@@ -275,42 +318,45 @@ function generateDescription(fields: CronFields, fieldCount: CronFieldCount): st
   const timePart = describeTime(fields.minute, fields.hour);
   parts.push(timePart);
 
-  // Day-of-month part
+  // Day part. POSIX: both day fields restricted means either one fires the job.
+  const dayClauses: string[] = [];
+
   if (fields.dayOfMonth !== '*') {
-    if (/^\*\/\d+$/.test(fields.dayOfMonth)) {
-      const step = fields.dayOfMonth.split('/')[1];
-      parts.push(`every ${step} days`);
+    const domStep = parseStep(fields.dayOfMonth);
+    if (domStep) {
+      dayClauses.push(`every ${domStep.step} days${describeStepStart(domStep.start, 'day')}`);
     } else {
       const days = fields.dayOfMonth.split(',').join(', ');
-      parts.push(`on day ${days} of the month`);
+      dayClauses.push(`on day ${days} of the month`);
     }
+  }
+
+  if (fields.dayOfWeek !== '*') {
+    const dowStep = parseStep(fields.dayOfWeek);
+    if (dowStep) {
+      const [from, to] = dowStep.start.split('-').map(Number);
+      const startClause = from !== 7 && to !== 7
+        ? describeStepStart(dowStep.start, 'day')
+        : to === undefined ? ', starting on Sun' : `, from ${DAY_CODES[from]} through ${DAY_CODES[to]}`;
+      dayClauses.push(`every ${dowStep.step} days of the week${startClause}`);
+    } else {
+      const days = describeNamedField(fields.dayOfWeek, DAY_CODES);
+      dayClauses.push(`on ${days}`);
+    }
+  }
+
+  if (dayClauses.length) {
+    parts.push(dayClauses.join(eitherDayMatches(fields) ? ' or ' : ' and '));
   }
 
   // Month part
   if (fields.month !== '*') {
-    if (/^\*\/\d+$/.test(fields.month)) {
-      const step = fields.month.split('/')[1];
-      parts.push(`every ${step} months`);
+    const monthStep = parseStep(fields.month);
+    if (monthStep) {
+      parts.push(`every ${monthStep.step} months${describeStepStart(monthStep.start, 'month')}`);
     } else {
-      const months = fields.month.split(',').map(m => {
-        const num = parseInt(m, 10);
-        return SHORT_MONTH_NAMES[num] || m;
-      }).join(', ');
+      const months = describeNamedField(fields.month, SHORT_MONTH_NAMES);
       parts.push(`in ${months}`);
-    }
-  }
-
-  // Day-of-week part
-  if (fields.dayOfWeek !== '*') {
-    if (/^\*\/\d+$/.test(fields.dayOfWeek)) {
-      const step = fields.dayOfWeek.split('/')[1];
-      parts.push(`every ${step} days of the week`);
-    } else {
-      const days = fields.dayOfWeek.split(',').map(d => {
-        const num = parseInt(d, 10);
-        return SHORT_DAY_NAMES[num] || d;
-      }).join(', ');
-      parts.push(`on ${days}`);
     }
   }
 
@@ -330,9 +376,11 @@ function describeTime(minute: string, hour: string): string {
     return 'Every minute';
   }
 
-  if (/^\*\/\d+$/.test(minute) && hour === '*') {
-    const step = minute.split('/')[1];
-    return `Every ${step} minutes`;
+  const minuteStep = parseStep(minute);
+  const hourStep = parseStep(hour);
+
+  if (minuteStep && hour === '*') {
+    return `Every ${minuteStep.step} minutes${describeStepStart(minuteStep.start, 'minute')}`;
   }
 
   if (/^\d+$/.test(minute) && hour === '*') {
@@ -344,10 +392,9 @@ function describeTime(minute: string, hour: string): string {
     return `Every minute from ${formatHour(h)}`;
   }
 
-  if (/^\*\/\d+$/.test(minute) && /^\d+$/.test(hour)) {
-    const step = minute.split('/')[1];
+  if (minuteStep && /^\d+$/.test(hour)) {
     const h = parseInt(hour, 10);
-    return `Every ${step} minutes starting at ${formatHour(h)}`;
+    return `Every ${minuteStep.step} minutes${describeStepStart(minuteStep.start, 'minute')}, during the ${formatHour(h)} hour`;
   }
 
   if (/^\d+$/.test(minute) && /^\d+$/.test(hour)) {
@@ -356,10 +403,9 @@ function describeTime(minute: string, hour: string): string {
     return `At ${formatTime(h, m)}`;
   }
 
-  if (/^\d+$/.test(minute) && /^\*\/\d+$/.test(hour)) {
+  if (/^\d+$/.test(minute) && hourStep) {
     const m = parseInt(minute, 10);
-    const step = hour.split('/')[1];
-    return `At minute ${m} every ${step} hours`;
+    return `At minute ${m} every ${hourStep.step} hours${describeStepStart(hourStep.start, 'hour')}`;
   }
 
   const minuteDesc = minute === '*' ? 'every minute' : `minute ${minute}`;
@@ -382,12 +428,50 @@ function formatTime(h: number, m: number): string {
   return `${h - 12}:${minuteStr} PM`;
 }
 
+/** A scheduled instant; `note` is set when a clock change affects it. */
+export type CronRun = Date & { note?: string };
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** Local time minus UTC at an instant. */
+function offsetAt(time: number): number {
+  return -new Date(time).getTimezoneOffset() * 60_000;
+}
+
+/**
+ * Resolves a wall-clock time (held in the UTC fields of `wall`) to real instants:
+ * two when the clocks go back over it; none when they jump past it, in which case
+ * `gapEnd` is the first instant after the jump.
+ */
+function resolveWallTime(wall: number): { instants: number[]; gapEnd?: number } {
+  const before = offsetAt(wall - DAY_MS);
+  const after = offsetAt(wall + DAY_MS);
+  const instants = [...new Set([wall - before, wall - after])]
+    .filter(time => time + offsetAt(time) === wall)
+    .sort((a, b) => a - b);
+  if (instants.length) return { instants };
+
+  let low = wall - after;
+  let high = wall - before;
+  while (high - low > 1000) {
+    const middle = low + Math.floor((high - low) / 2000) * 1000;
+    if (offsetAt(middle) === after) high = middle;
+    else low = middle;
+  }
+  return { instants, gapEnd: high };
+}
+
 /**
  * Calculates the next N run times for a given cron expression.
  * Supports 5, 6, and 7 field expressions.
- * Uses skip-ahead optimization. Caps search at 366 days.
+ * Uses skip-ahead optimization. Searches through the last supported year.
+ *
+ * Clock changes follow Vixie cron. A job whose minute and hour do not start with
+ * `*` is "fixed-time": a skipped time runs once right after the gap, and a
+ * repeated time runs only the first time. Other jobs just follow the clock.
  */
-export function getNextRuns(expression: string, count: number = 10, from?: Date): Date[] {
+export function getNextRuns(expression: string, count: number = 10, from?: Date): CronRun[] {
   const parseResult = parseCronExpression(expression);
   if (!parseResult.isValid || !parseResult.fields) return [];
 
@@ -401,85 +485,132 @@ export function getNextRuns(expression: string, count: number = 10, from?: Date)
   const yearVals = fieldCount === 7 ? expandField(fields.year, FIELD_RANGES.year) : null;
 
   const hasSeconds = fieldCount >= 6 && !(secondVals.length === 1 && secondVals[0] === 0);
+  const fixedTime = !fields.minute.startsWith('*') && !fields.hour.startsWith('*');
 
-  const results: Date[] = [];
-  const start = from ? new Date(from) : new Date();
+  // POSIX: when both day-of-month and day-of-week are restricted, either matching fires the job.
+  const bothDaysRestricted = eitherDayMatches(fields);
+  const dayMatches = (dom: number, dow: number) =>
+    bothDaysRestricted
+      ? dayOfMonthVals.includes(dom) || dayOfWeekVals.includes(dow)
+      : dayOfMonthVals.includes(dom) && dayOfWeekVals.includes(dow);
 
-  if (hasSeconds) {
-    // Round up to next second
-    start.setMilliseconds(0);
-    start.setSeconds(start.getSeconds() + 1);
-  } else {
-    // Round up to the next full minute
-    start.setSeconds(0, 0);
-    start.setMinutes(start.getMinutes() + 1);
-  }
+  const results: CronRun[] = [];
+  // Second passes through a repeated hour, held back until their turn.
+  const later: Array<{ time: number; note: string }> = [];
 
-  const candidate = new Date(start);
-  const maxDate = new Date(start);
-  maxDate.setDate(maxDate.getDate() + 366);
+  // Round up to the next full second or minute
+  const unit = hasSeconds ? 1000 : 60_000;
+  const start = (Math.floor((from ?? new Date()).getTime() / unit) + 1) * unit;
 
-  while (candidate <= maxDate && results.length < count) {
-    const cYear = candidate.getFullYear();
-    const cMonth = candidate.getMonth() + 1;
-    const cDayOfMonth = candidate.getDate();
-    const cDayOfWeek = candidate.getDay();
-    const cHour = candidate.getHours();
-    const cMinute = candidate.getMinutes();
-    const cSecond = candidate.getSeconds();
+  const emit = (time: number, note?: string) => {
+    if (time < start || results.length >= count) return;
+    if (results.length && results[results.length - 1].getTime() === time) return;
+    results.push(note ? Object.assign(new Date(time), { note }) : new Date(time));
+  };
+
+  // The search walks the wall clock in UTC fields, where no time is skipped or repeated.
+  // It begins a few hours early to catch times a clock change moves past `start`.
+  const candidate = new Date((Math.floor((start + offsetAt(start)) / unit) * unit) - 3 * HOUR_MS);
+  const maxDate = Date.UTC(FIELD_RANGES.year.max + 1, 0, 1);
+
+  while (candidate.getTime() < maxDate && results.length < count) {
+    const cYear = candidate.getUTCFullYear();
+    const cMonth = candidate.getUTCMonth() + 1;
+    const cDayOfMonth = candidate.getUTCDate();
+    const cDayOfWeek = candidate.getUTCDay();
+    const cHour = candidate.getUTCHours();
+    const cMinute = candidate.getUTCMinutes();
+    const cSecond = candidate.getUTCSeconds();
 
     // Check year (if 7-field)
     if (yearVals && !yearVals.includes(cYear)) {
       // Skip to next year
-      candidate.setFullYear(cYear + 1, 0, 1);
-      candidate.setHours(0, 0, 0, 0);
+      candidate.setUTCFullYear(cYear + 1, 0, 1);
+      candidate.setUTCHours(0, 0, 0, 0);
       continue;
     }
 
     if (!monthVals.includes(cMonth)) {
-      candidate.setMonth(candidate.getMonth() + 1, 1);
-      candidate.setHours(0, 0, 0, 0);
+      candidate.setUTCMonth(candidate.getUTCMonth() + 1, 1);
+      candidate.setUTCHours(0, 0, 0, 0);
       continue;
     }
 
-    if (!dayOfMonthVals.includes(cDayOfMonth) || !dayOfWeekVals.includes(cDayOfWeek)) {
-      candidate.setDate(candidate.getDate() + 1);
-      candidate.setHours(0, 0, 0, 0);
+    if (!dayMatches(cDayOfMonth, cDayOfWeek)) {
+      candidate.setUTCDate(candidate.getUTCDate() + 1);
+      candidate.setUTCHours(0, 0, 0, 0);
       continue;
     }
 
     if (!hourVals.includes(cHour)) {
-      candidate.setHours(candidate.getHours() + 1, 0, 0, 0);
+      candidate.setUTCHours(cHour + 1, 0, 0, 0);
       continue;
     }
 
     if (!minuteVals.includes(cMinute)) {
-      candidate.setMinutes(candidate.getMinutes() + 1, 0, 0);
+      candidate.setUTCMinutes(cMinute + 1, 0, 0);
       continue;
     }
 
     if (hasSeconds && !secondVals.includes(cSecond)) {
-      candidate.setSeconds(candidate.getSeconds() + 1, 0);
+      candidate.setUTCSeconds(cSecond + 1, 0);
       continue;
     }
 
-    results.push(new Date(candidate));
+    const { instants, gapEnd } = resolveWallTime(candidate.getTime());
+    const wallTime = formatTime(cHour, cMinute);
+    const first = instants[0] ?? gapEnd!;
+    while (later.length && later[0].time <= first) {
+      const next = later.shift()!;
+      emit(next.time, next.note);
+    }
+
+    if (gapEnd !== undefined) {
+      if (fixedTime) emit(gapEnd, `${wallTime} is skipped by the clock change, so it runs right after the gap`);
+    } else if (instants.length > 1) {
+      emit(first, `${wallTime} happens twice as the clocks go back; this is the first`);
+      if (!fixedTime) later.push({ time: instants[1], note: `${wallTime} happens twice as the clocks go back; this is the second` });
+    } else {
+      emit(first);
+    }
 
     if (hasSeconds) {
-      candidate.setSeconds(candidate.getSeconds() + 1, 0);
+      candidate.setUTCSeconds(cSecond + 1, 0);
     } else {
-      candidate.setMinutes(candidate.getMinutes() + 1, 0, 0);
+      candidate.setUTCMinutes(cMinute + 1, 0, 0);
     }
   }
 
+  for (const next of later) emit(next.time, next.note);
+
   return results;
+}
+
+/** 7-field presets. They reach into next year, so they still have runs on 31 December. */
+export function getYearPresets(year: number): Array<{ label: string; expression: string }> {
+  const years = `${year}-${year + 1}`;
+  return [
+    { label: `Every min (${years})`, expression: `0 * * * * * ${years}` },
+    { label: `Daily 9AM (${years})`, expression: `0 0 9 * * * ${years}` },
+    { label: `Weekdays (${years})`, expression: `0 0 9 * * 1-5 ${years}` },
+    { label: `Monthly (${year - 1}-${year + 1})`, expression: `0 0 0 1 * * ${year - 1}-${year + 1}` },
+    // This year's 1 January has already passed.
+    { label: `Jan 1 (${year + 1})`, expression: `0 0 0 1 1 * ${year + 1}` },
+    { label: `Every 5s (${years})`, expression: `*/5 * * * * * ${years}` },
+  ];
+}
+
+export function getYearOptions(year: number): string[] {
+  return [`${year}`, `${year + 1}`, `${year + 2}`, `${year}-${year + 5}`];
 }
 
 /**
  * Formats a Date as a human-readable string for display.
  * Includes seconds if the expression uses seconds.
  */
-export function formatRunDate(date: Date, showSeconds: boolean = false): string {
+export function formatRunDate(date: Date, showSeconds = false, display: 'local' | 'utc' = 'local'): string {
+  if (display === 'utc') return date.toISOString();
+
   const dayName = DAY_NAMES[date.getDay()];
   const monthName = MONTH_NAMES[date.getMonth() + 1];
   const day = date.getDate();
@@ -490,7 +621,7 @@ export function formatRunDate(date: Date, showSeconds: boolean = false): string 
 
   if (showSeconds) {
     const seconds = date.getSeconds().toString().padStart(2, '0');
-    return `${dayName}, ${monthName} ${day}, ${year} at ${timeStr}:${seconds}`;
+    return `${dayName}, ${monthName} ${day}, ${year} at ${timeStr.replace(' ', `:${seconds} `)}`;
   }
 
   return `${dayName}, ${monthName} ${day}, ${year} at ${timeStr}`;

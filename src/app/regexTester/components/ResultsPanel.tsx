@@ -1,31 +1,37 @@
 'use client';
 
-import React, { useCallback } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import CopyButton from '@/components/common/CopyButton';
 import PanelHeader from '@/components/common/PanelHeader';
 import { useFileIO } from '@/hooks/useFileIO';
 import { DownloadIcon } from '@/components/shared/Icons';
 
-interface MatchInfo {
-    fullMatch: string;
-    index: number;
-    groups: Record<string, string> | null;
-    captures: string[];
-}
+import type { MatchInfo, RegexResult } from '../utils/evaluateRegex';
+
+const MATCHES_PER_PAGE = 50;
 
 interface ResultsPanelProps {
     matches: MatchInfo[];
     pattern: string;
     testString: string;
+    flags: string;
+    result: RegexResult | null;
 }
 
-/**
- * ResultsPanel Component
- *
- * Right panel displaying match results including full matches,
- * capture groups, and named groups in a scrollable card layout.
- */
-export default function ResultsPanel({ matches, pattern, testString }: ResultsPanelProps) {
+export default function ResultsPanel({ matches, pattern, testString, flags, result }: ResultsPanelProps) {
     const { downloadFile } = useFileIO();
+    const resultsRef = useRef<HTMLDivElement>(null);
+    const [pagination, setPagination] = useState<{ matches: MatchInfo[]; page: number }>();
+    const page = pagination?.matches === matches ? pagination.page : 0;
+    const start = page * MATCHES_PER_PAGE;
+    const end = Math.min(start + MATCHES_PER_PAGE, matches.length);
+    const truncated = result?.status === 'success' && result.truncated;
+    const matchText = useMemo(() => matches.map(match => match.fullMatch).join('\n'), [matches]);
+
+    function changePage(nextPage: number) {
+        setPagination({ matches, page: nextPage });
+        if (resultsRef.current) resultsRef.current.scrollTop = 0;
+    }
 
     const handleDownload = useCallback(() => {
         const lines = matches.map((m, i) => {
@@ -39,81 +45,91 @@ export default function ResultsPanel({ matches, pattern, testString }: ResultsPa
             return entry;
         });
         const report = [
-            `Pattern: /${pattern}/`,
-            `Total matches: ${matches.length}`,
+            `Pattern: /${pattern}/${flags}`,
+            `Matches included: ${matches.length}`,
+            ...(truncated ? ['Additional matches were omitted because the match limit was reached.'] : []),
             '',
             ...lines,
         ].join('\n');
         downloadFile(report, 'regex-matches.txt');
-    }, [matches, pattern, downloadFile]);
+    }, [matches, pattern, flags, truncated, downloadFile]);
 
     return (
-        <div className="bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden flex flex-col h-full">
+        <div className="tool-panel flex min-h-56 min-w-0 flex-col overflow-hidden lg:min-h-0">
             <PanelHeader title="Results">
                 {matches.length > 0 && (
                     <>
-                    <button
-                        onClick={handleDownload}
-                        className="p-1.5 rounded hover:bg-gray-200/70 dark:hover:bg-gray-700/70 transition-colors"
-                        title="Download matches"
-                    >
-                        <DownloadIcon size={14} className="text-gray-500 dark:text-gray-400" />
-                    </button>
-                    <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
-                        {matches.length} match{matches.length !== 1 ? 'es' : ''}
-                    </span>
+                        <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                            {matches.length.toLocaleString('en-US')} match{matches.length !== 1 ? 'es' : ''}
+                        </span>
+                        <CopyButton text={matchText} label="Copy matches" />
+                        <button type="button" onClick={handleDownload} className="tool-secondary" aria-label="Download match report">
+                            <DownloadIcon size={16} />
+                            Report
+                        </button>
                     </>
                 )}
             </PanelHeader>
 
-            <div className="flex-1 overflow-auto p-4 min-h-0">
-                {/* Empty states */}
-                {!pattern && !testString && (
-                    <div className="flex items-center justify-center h-full text-gray-400 dark:text-slate-500">
-                        <div className="text-center">
-                            <div className="text-4xl mb-3 opacity-50">.*</div>
-                            <p className="text-sm">Enter a regex pattern and test string to see matches</p>
-                        </div>
-                    </div>
-                )}
+            {truncated && (
+                <p role="status" className="px-4 pt-3 text-xs text-gray-600 dark:text-gray-300">
+                    Copy and report include the first {matches.length.toLocaleString('en-US')} matches. The remaining matches were omitted.
+                </p>
+            )}
 
-                {pattern && !testString && (
-                    <div className="flex items-center justify-center h-full text-gray-400 dark:text-slate-500">
-                        <p className="text-sm">Enter a test string to see matches</p>
-                    </div>
-                )}
+            {matches.length === 1 && !matchText && (
+                <p className="px-3 pt-2 text-xs text-slate-600 dark:text-slate-300">The match contains no text.</p>
+            )}
 
-                {pattern && testString && matches.length === 0 && (
-                    <div className="flex items-center justify-center h-full text-gray-400 dark:text-slate-500">
-                        <div className="text-center">
-                            <div className="text-2xl mb-2 opacity-50">No matches</div>
-                            <p className="text-sm">The pattern does not match any part of the test string</p>
-                        </div>
-                    </div>
+            <div ref={resultsRef} className="max-h-[24rem] min-h-0 flex-1 overflow-auto p-3 lg:max-h-none">
+                {!pattern && (
+                    <p className="flex items-center justify-center h-full text-center text-sm text-gray-500 dark:text-slate-400">
+                        Enter a regex pattern and test string to see matches
+                    </p>
+                )}
+                {pattern && !result && (
+                    <p role="status" className="flex items-center justify-center h-full text-sm text-gray-500 dark:text-slate-400">
+                        Checking pattern…
+                    </p>
+                )}
+                {result?.status === 'success' && matches.length === 0 && (
+                    <p role="status" className="flex items-center justify-center h-full text-sm text-gray-500 dark:text-slate-400">
+                        {testString ? 'No matches' : 'Enter a test string to see matches'}
+                    </p>
+                )}
+                {(result?.status === 'timeout' || result?.status === 'unavailable') && (
+                    <p role="status" className="flex items-center justify-center h-full text-center text-sm text-red-600 dark:text-red-400">
+                        {result.message}
+                    </p>
                 )}
 
                 {/* Match results */}
                 {matches.length > 0 && (
-                    <div className="space-y-3">
-                        {matches.map((match, idx) => (
+                    <div className="space-y-2">
+                        {matches.slice(start, end).map((match, idx) => (
                             <div
                                 key={`${match.index}-${idx}`}
-                                className="bg-white/60 dark:bg-gray-800/60 rounded-lg p-3 border border-gray-200/50 dark:border-gray-700/50"
+                                className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800"
                             >
                                 {/* Match header */}
-                                <div className="flex items-center justify-between mb-2">
+                                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                                     <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
-                                        Match {idx + 1}
+                                        Match {start + idx + 1}
                                     </span>
-                                    <span className="text-xs text-gray-400 dark:text-gray-500">
-                                        Index: {match.index}
-                                    </span>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-xs text-slate-600 dark:text-slate-400">
+                                            Index: {match.index}
+                                        </span>
+                                        {match.fullMatch && (
+                                            <CopyButton text={match.fullMatch} ariaLabel={`Copy match ${start + idx + 1}`} />
+                                        )}
+                                    </div>
                                 </div>
 
                                 {/* Full match */}
                                 <div className="mb-2">
-                                    <span className="font-mono text-sm bg-yellow-100 dark:bg-yellow-900/40 text-yellow-800 dark:text-yellow-200 px-1.5 py-0.5 rounded">
-                                        {match.fullMatch}
+                                    <span className="break-all whitespace-pre-wrap font-mono text-sm bg-yellow-100 dark:bg-yellow-900/40 text-yellow-800 dark:text-yellow-200 px-1.5 py-0.5 rounded">
+                                        {match.fullMatch || 'Empty match'}
                                     </span>
                                 </div>
 
@@ -125,11 +141,11 @@ export default function ResultsPanel({ matches, pattern, testString }: ResultsPa
                                         </div>
                                         <div className="space-y-1">
                                             {match.captures.map((capture, capIdx) => (
-                                                <div key={capIdx} className="flex items-center gap-2 text-xs">
-                                                    <span className="text-gray-400 dark:text-gray-500 font-mono w-6 text-right">
+                                                <div key={capIdx} className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+                                                    <span className="text-slate-600 dark:text-slate-400 font-mono w-6 text-right">
                                                         ${capIdx + 1}
                                                     </span>
-                                                    <span className="font-mono text-green-700 dark:text-green-300 bg-green-50 dark:bg-green-900/30 px-1.5 py-0.5 rounded">
+                                                    <span className="min-w-0 break-all whitespace-pre-wrap font-mono text-green-700 dark:text-green-300 bg-green-50 dark:bg-green-900/30 px-1.5 py-0.5 rounded">
                                                         {capture ?? 'undefined'}
                                                     </span>
                                                 </div>
@@ -146,11 +162,11 @@ export default function ResultsPanel({ matches, pattern, testString }: ResultsPa
                                         </div>
                                         <div className="space-y-1">
                                             {Object.entries(match.groups).map(([name, value]) => (
-                                                <div key={name} className="flex items-center gap-2 text-xs">
-                                                    <span className="text-gray-400 dark:text-gray-500 font-mono">
+                                                <div key={name} className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+                                                    <span className="min-w-0 break-all font-mono text-slate-600 dark:text-slate-400">
                                                         {name}
                                                     </span>
-                                                    <span className="font-mono text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 px-1.5 py-0.5 rounded">
+                                                    <span className="min-w-0 break-all whitespace-pre-wrap font-mono text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 px-1.5 py-0.5 rounded">
                                                         {value ?? 'undefined'}
                                                     </span>
                                                 </div>
@@ -163,6 +179,21 @@ export default function ResultsPanel({ matches, pattern, testString }: ResultsPa
                     </div>
                 )}
             </div>
+            {matches.length > MATCHES_PER_PAGE && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 px-4 py-2 text-xs text-gray-600 dark:border-slate-700 dark:text-gray-300">
+                    <span aria-live="polite">{start + 1}–{end} of {matches.length}</span>
+                    <div className="flex gap-2">
+                        <button type="button" disabled={page === 0} onClick={() => changePage(page - 1)}
+                            className="tool-secondary">
+                            Previous
+                        </button>
+                        <button type="button" disabled={end === matches.length} onClick={() => changePage(page + 1)}
+                            className="tool-secondary">
+                            Next
+                        </button>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

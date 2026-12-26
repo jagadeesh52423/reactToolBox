@@ -103,7 +103,7 @@ export class HTMLFormattingService {
     try {
       const tokens = this.tokenizer.tokenize(html);
       return this.validator.validate(tokens);
-    } catch (error) {
+    } catch {
       return {
         valid: false,
         errors: [

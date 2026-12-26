@@ -2,6 +2,7 @@
  * Enum for diff line types
  */
 export enum CompareMode {
+  SMART = 'smart',
   LINE = 'line',
   WORD = 'word',
   CHAR = 'char',

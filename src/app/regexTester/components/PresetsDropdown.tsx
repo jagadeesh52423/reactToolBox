@@ -30,6 +30,7 @@ interface PresetsDropdownProps {
  */
 export default function PresetsDropdown({ onSelect }: PresetsDropdownProps) {
     const [isOpen, setIsOpen] = useState(false);
+    const triggerRef = useRef<HTMLButtonElement>(null);
     const dropdownRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -43,13 +44,25 @@ export default function PresetsDropdown({ onSelect }: PresetsDropdownProps) {
     }, []);
 
     return (
-        <div className="relative" ref={dropdownRef}>
+        <div
+            className="lg:relative lg:ml-auto"
+            ref={dropdownRef}
+            onKeyDown={(event) => {
+                if (event.key === 'Escape' && isOpen) {
+                    event.stopPropagation();
+                    setIsOpen(false);
+                    triggerRef.current?.focus();
+                }
+            }}
+        >
             <button
+                ref={triggerRef}
                 type="button"
                 onClick={() => setIsOpen(!isOpen)}
-                className="px-3 py-1.5 bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 rounded text-sm hover:bg-purple-200 dark:hover:bg-purple-900/50 transition-colors"
+                className="tool-secondary"
                 title="Common regex presets"
                 aria-label="Open regex presets"
+                aria-expanded={isOpen}
             >
                 Presets
                 <svg
@@ -63,12 +76,7 @@ export default function PresetsDropdown({ onSelect }: PresetsDropdownProps) {
             </button>
 
             {isOpen && (
-                <div className="absolute right-0 top-full mt-1 w-80 bg-white dark:bg-slate-800 rounded-lg shadow-xl border border-gray-200 dark:border-slate-700 z-50 overflow-hidden">
-                    <div className="px-3 py-2 bg-gray-50 dark:bg-slate-700/50 border-b border-gray-200 dark:border-slate-600">
-                        <span className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                            Common Patterns
-                        </span>
-                    </div>
+                <div className="tool-panel absolute inset-x-3 top-full z-50 mt-1 overflow-hidden lg:left-auto lg:right-0 lg:w-72">
                     <div className="max-h-64 overflow-y-auto">
                         {PRESETS.map((preset) => (
                             <button
@@ -77,6 +85,7 @@ export default function PresetsDropdown({ onSelect }: PresetsDropdownProps) {
                                 onClick={() => {
                                     onSelect(preset.pattern);
                                     setIsOpen(false);
+                                    triggerRef.current?.focus();
                                 }}
                                 className="w-full text-left px-3 py-2.5 hover:bg-blue-50 dark:hover:bg-slate-700/50 transition-colors border-b border-gray-100 dark:border-slate-700/50 last:border-b-0"
                                 title={`Use ${preset.name} pattern`}

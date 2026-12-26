@@ -3,8 +3,9 @@
 import { useState, useRef, useEffect } from 'react';
 import { JSONValue, AddNodeFormProps } from '../models/JsonModels';
 import { CheckIcon, XIcon } from '@/components/shared/Icons';
+import { parseNumberInput } from '../utils/userInput';
 
-export default function AddNodeForm({ parentPath, isArray, onAdd, onCancel }: AddNodeFormProps) {
+export default function AddNodeForm({ isArray, onAdd, onCancel }: AddNodeFormProps) {
   const [key, setKey] = useState('');
   const [valueType, setValueType] = useState<'string' | 'number' | 'boolean' | 'null' | 'object' | 'array'>('string');
   const [valueInput, setValueInput] = useState('');
@@ -22,6 +23,11 @@ export default function AddNodeForm({ parentPath, isArray, onAdd, onCancel }: Ad
   const handleSubmit = () => {
     const k = isArray ? String(Date.now()) : key.trim();
     if (!isArray && !k) return;
+    // The browser reports text it cannot read as a number, such as 1e400, as an empty value.
+    if (valueInputRef.current?.validity.badInput) {
+      valueInputRef.current.reportValidity();
+      return;
+    }
 
     let parsedValue: JSONValue;
     switch (valueType) {
@@ -29,7 +35,7 @@ export default function AddNodeForm({ parentPath, isArray, onAdd, onCancel }: Ad
         parsedValue = valueInput;
         break;
       case 'number':
-        parsedValue = Number(valueInput) || 0;
+        parsedValue = parseNumberInput(valueInput);
         break;
       case 'boolean':
         parsedValue = valueInput === 'true';

@@ -1,5 +1,6 @@
 'use client';
 import React, { useMemo } from 'react';
+import { stringifyExact } from '@/lib/exactJson';
 import { computeInlineDiff } from '../utils/inlineDiff';
 
 interface InlineDiffProps {
@@ -11,7 +12,7 @@ interface InlineDiffProps {
 const stringifyForDiff = (value: unknown): string => {
   if (value === null) return 'null';
   if (typeof value === 'string') return `"${value}"`;
-  return JSON.stringify(value);
+  return stringifyExact(value);
 };
 
 const InlineDiff: React.FC<InlineDiffProps> = ({ left, right, side }) => {

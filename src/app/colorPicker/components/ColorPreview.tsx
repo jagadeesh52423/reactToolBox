@@ -1,15 +1,10 @@
-/**
- * Color Preview Component
- *
- * Displays the current color and action buttons
- * Follows Single Responsibility Principle
- */
-
 import React from 'react';
-import { ColorFormat } from '../models/ColorModels';
+import { ColorFormat, type RGB } from '../models/ColorModels';
+import { getTextContrast } from '../utils/textContrast';
 
 interface ColorPreviewProps {
   hex: string;
+  rgb: RGB;
   onSaveToHistory: () => void;
   onRandomColor: () => void;
   onEyedropper: () => void;
@@ -19,69 +14,53 @@ interface ColorPreviewProps {
 
 export const ColorPreview: React.FC<ColorPreviewProps> = ({
   hex,
+  rgb,
   onSaveToHistory,
   onRandomColor,
   onEyedropper,
   onCopyColor,
   isEyedropperSupported,
 }) => {
+  const contrast = getTextContrast(rgb);
+
   return (
-    <div className="flex flex-col gap-4">
-      <div
-        className="w-full h-40 rounded-lg shadow-inner border"
-        style={{ backgroundColor: hex }}
-      ></div>
-
-      <div className="flex flex-wrap justify-between gap-2">
-        <div className="flex gap-2">
-          <button
-            onClick={onSaveToHistory}
-            className="bg-blue-500 hover:bg-blue-600 text-white py-2 px-4 rounded transition-colors"
-          >
-            Save to History
-          </button>
-          <button
-            onClick={onRandomColor}
-            className="bg-purple-500 hover:bg-purple-600 text-white py-2 px-4 rounded transition-colors"
-          >
-            🎲 Random
-          </button>
-          {isEyedropperSupported && (
-            <button
-              onClick={onEyedropper}
-              className="bg-green-500 hover:bg-green-600 text-white py-2 px-4 rounded transition-colors"
-            >
-              🎯 Eyedropper
-            </button>
-          )}
+    <div className="tool-panel space-y-3 p-3 sm:p-4">
+      <div className="flex items-center gap-3">
+        <div
+          aria-hidden="true"
+          className="grid size-16 shrink-0 place-items-center rounded-lg border border-slate-300 text-xl font-semibold dark:border-slate-600"
+          style={{ backgroundColor: hex, color: contrast.textColor }}
+        >
+          Aa
         </div>
-
-        <div className="flex gap-2 flex-wrap">
-          <button
-            onClick={() => onCopyColor(ColorFormat.HEX)}
-            className="bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-gray-200 py-2 px-3 rounded text-sm transition-colors"
-          >
-            Copy HEX
-          </button>
-          <button
-            onClick={() => onCopyColor(ColorFormat.RGB)}
-            className="bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-gray-200 py-2 px-3 rounded text-sm transition-colors"
-          >
-            Copy RGB
-          </button>
-          <button
-            onClick={() => onCopyColor(ColorFormat.HSL)}
-            className="bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-gray-200 py-2 px-3 rounded text-sm transition-colors"
-          >
-            Copy HSL
-          </button>
-          <button
-            onClick={() => onCopyColor(ColorFormat.HSV)}
-            className="bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-gray-200 py-2 px-3 rounded text-sm transition-colors"
-          >
-            Copy HSV
-          </button>
+        <div>
+          <h2 className="text-sm font-medium">Current color</h2>
+          <code className="select-all text-xl font-semibold">{hex}</code>
+          <p className="text-xs text-slate-600 dark:text-slate-300">
+            {contrast.label} · {contrast.ratio.toFixed(2)}:1 contrast
+          </p>
         </div>
+      </div>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Color actions">
+        <button type="button" className="tool-primary" aria-describedby="color-history-note" onClick={onSaveToHistory}>Save color</button>
+        <button type="button" className="tool-secondary" onClick={onRandomColor}>Random</button>
+        {isEyedropperSupported && (
+          <button type="button" className="tool-secondary" onClick={onEyedropper}>Eyedropper</button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3 dark:border-slate-700" role="group" aria-label="Copy color as">
+        <span className="mr-1 text-sm text-slate-600 dark:text-slate-300">Copy as</span>
+        {Object.values(ColorFormat).map((format) => (
+          <button
+            key={format}
+            type="button"
+            className="tool-secondary"
+            aria-label={`Copy ${format.toUpperCase()}`}
+            onClick={() => onCopyColor(format)}
+          >
+            {format.toUpperCase()}
+          </button>
+        ))}
       </div>
     </div>
   );

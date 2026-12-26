@@ -1,6 +1,7 @@
 'use client';
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useRef } from 'react';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
+import CopyButton from '@/components/common/CopyButton';
 import CodeEditor from '@/components/common/CodeEditor';
 import {
   toUpperCase, toLowerCase, toTitleCase, toSentenceCase,
@@ -11,14 +12,11 @@ import {
 } from '../utils/textUtils';
 import TextStatusBar from './TextStatusBar';
 import {
-  CopyIcon,
   TrashIcon,
-  CheckIcon,
   CaseUpperIcon,
   WandIcon,
   LinkIcon,
   HashIcon,
-  SparklesIcon,
   ReplaceIcon
 } from '@/components/shared/Icons';
 import TextReplacer from './TextReplacer';
@@ -68,21 +66,29 @@ const TRANSFORM_OPTIONS: TransformOption[] = [
   { id: 'countlines', label: 'Count Lines', description: 'Count total lines', transform: (t) => `Lines: ${countLines(t)}`, category: 'counting' },
 ];
 
-const CATEGORY_CONFIG: Record<Category, { label: string; icon: React.ReactNode; gradient: string }> = {
-  case: { label: 'Case Conversion', icon: <CaseUpperIcon size={16} />, gradient: 'from-indigo-500 to-purple-500' },
-  format: { label: 'Formatting', icon: <WandIcon size={16} />, gradient: 'from-emerald-500 to-teal-500' },
-  encoding: { label: 'Encoding', icon: <LinkIcon size={16} />, gradient: 'from-amber-500 to-orange-500' },
-  counting: { label: 'Counting', icon: <HashIcon size={16} />, gradient: 'from-rose-500 to-pink-500' },
-  replace: { label: 'Find & Replace', icon: <ReplaceIcon size={16} />, gradient: 'from-cyan-500 to-blue-500' },
+const CATEGORY_CONFIG: Record<Category, { label: string; icon: React.ReactNode }> = {
+  case: { label: 'Case Conversion', icon: <CaseUpperIcon size={16} /> },
+  format: { label: 'Formatting', icon: <WandIcon size={16} /> },
+  encoding: { label: 'Encoding', icon: <LinkIcon size={16} /> },
+  counting: { label: 'Counting', icon: <HashIcon size={16} /> },
+  replace: { label: 'Find & Replace', icon: <ReplaceIcon size={16} /> },
 };
 
 const TextTransformer: React.FC = () => {
   const [inputText, setInputText] = useLocalStorage<string>('reactToolBox_textUtilities_input', DEFAULT_TEXT);
-  const [outputText, setOutputText] = useState('');
+  const [result, setResult] = useState<{ text: string; label: string } | null>(null);
+  const outputText = result?.text ?? '';
   const [activeCategory, setActiveCategory] = useState<Category>('case');
-  const [copiedInput, setCopiedInput] = useState(false);
-  const [copiedOutput, setCopiedOutput] = useState(false);
-  const [lastTransform, setLastTransform] = useState<string | null>(null);
+  const [hasOpenedReplacer, setHasOpenedReplacer] = useState(false);
+  const [pasteError, setPasteError] = useState('');
+  const inputRevision = useRef(0);
+
+  const updateInput = useCallback((value: string) => {
+    inputRevision.current += 1;
+    setInputText(value);
+    setResult(null);
+    setPasteError('');
+  }, [setInputText]);
 
   // Calculate text statistics
   const calculateStats = useCallback((text: string) => {
@@ -98,167 +104,125 @@ const TextTransformer: React.FC = () => {
   const inputStats = useMemo(() => calculateStats(inputText), [inputText, calculateStats]);
   const outputStats = useMemo(() => calculateStats(outputText), [outputText, calculateStats]);
 
-  const handleTransform = useCallback((option: TransformOption) => {
-    setOutputText(option.transform(inputText));
-    setLastTransform(option.label);
-  }, [inputText]);
+  const handlePaste = async () => {
+    const revision = ++inputRevision.current;
+    setPasteError('');
+    try {
+      const text = await navigator.clipboard.readText();
+      if (revision === inputRevision.current) updateInput(text);
+    } catch {
+      if (revision === inputRevision.current) {
+        setPasteError('Clipboard access failed. Paste directly into the editor.');
+      }
+    }
+  };
 
-  const handleCopyInput = useCallback(async () => {
-    await navigator.clipboard.writeText(inputText);
-    setCopiedInput(true);
-    setTimeout(() => setCopiedInput(false), 2000);
-  }, [inputText]);
-
-  const handleCopyOutput = useCallback(async () => {
-    await navigator.clipboard.writeText(outputText);
-    setCopiedOutput(true);
-    setTimeout(() => setCopiedOutput(false), 2000);
-  }, [outputText]);
-
-  const handlePaste = useCallback(async () => {
-    const text = await navigator.clipboard.readText();
-    setInputText(text);
-  }, []);
-
-  const handleClear = useCallback(() => {
-    setInputText('');
-    setOutputText('');
-    setLastTransform(null);
-  }, []);
-
-  const filteredOptions = useMemo(
-    () => TRANSFORM_OPTIONS.filter(option => option.category === activeCategory),
-    [activeCategory]
-  );
+  const filteredOptions = TRANSFORM_OPTIONS.filter(option => option.category === activeCategory);
 
   return (
-    <div className="h-[var(--tool-content-height)] flex flex-col bg-gradient-to-br from-gray-50 via-gray-100 to-gray-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-      {/* Main Content */}
-      <main className="flex-1 p-6 overflow-hidden min-h-0 flex flex-col">
-        <div className="w-full flex-1 flex flex-col min-h-0">
-          {/* Category Tabs */}
-          <div className="flex flex-wrap gap-2 mb-6">
-            {(Object.keys(CATEGORY_CONFIG) as Category[]).map((cat) => {
-              const config = CATEGORY_CONFIG[cat];
-              const isActive = activeCategory === cat;
-              return (
-                <button
-                  key={cat}
-                  onClick={() => setActiveCategory(cat)}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-medium text-sm transition-all duration-200 ${
-                    isActive
-                      ? `bg-gradient-to-r ${config.gradient} text-white shadow-lg`
-                      : 'bg-white dark:bg-slate-800 text-gray-600 dark:text-slate-300 border border-gray-200/50 dark:border-slate-700/50 hover:border-gray-300 dark:hover:border-slate-600'
-                  }`}
-                >
-                  {config.icon}
-                  <span>{config.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Conditional Rendering based on category */}
-          {activeCategory === 'replace' ? (
-            <TextReplacer inputText={inputText} onInputChange={setInputText} />
-          ) : (
-            <>
-              {/* Editor Panels */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-4 flex-1 min-h-0 grid-rows-[1fr]">
-                {/* Input Panel */}
-                <div className="flex flex-col min-h-0 bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden">
-                  <PanelHeader title="Input Text">
-                    <button
-                      onClick={handlePaste}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-gray-600 dark:text-slate-300 bg-gray-100/50 dark:bg-slate-700/30 hover:bg-gray-200/50 dark:hover:bg-slate-600/30 border border-gray-200/50 dark:border-slate-600/30 transition-all duration-200 text-xs font-medium"
-                    >
-                      <SparklesIcon size={14} />
-                      <span>Paste</span>
-                    </button>
-                    <button
-                      onClick={handleCopyInput}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-gray-600 dark:text-slate-300 bg-gray-100/50 dark:bg-slate-700/30 hover:bg-gray-200/50 dark:hover:bg-slate-600/30 border border-gray-200/50 dark:border-slate-600/30 transition-all duration-200 text-xs font-medium"
-                    >
-                      {copiedInput ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-                      <span>{copiedInput ? 'Copied!' : 'Copy'}</span>
-                    </button>
-                    <button
-                      onClick={handleClear}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-red-600 dark:text-red-400 bg-red-50/50 dark:bg-red-900/20 hover:bg-red-100/50 dark:hover:bg-red-900/30 border border-red-200/50 dark:border-red-500/30 transition-all duration-200 text-xs font-medium"
-                    >
-                      <TrashIcon size={14} />
-                      <span>Clear</span>
-                    </button>
-                  </PanelHeader>
-                  <div className="flex-1 min-h-[150px]">
-                    <CodeEditor
-                      value={inputText}
-                      onChange={setInputText}
-                      placeholder="Enter or paste your text here..."
-                    />
-                  </div>
-                </div>
-
-                {/* Output Panel */}
-                <div className="flex flex-col min-h-0 bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden">
-                  <PanelHeader title={lastTransform ? `Output - ${lastTransform}` : 'Output'}>
-                    {outputText && (
-                      <button
-                        onClick={handleCopyOutput}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 bg-indigo-50/50 dark:bg-indigo-900/20 hover:bg-indigo-100/50 dark:hover:bg-indigo-900/30 border border-indigo-200/50 dark:border-indigo-500/30 transition-all duration-200 text-xs font-medium"
-                      >
-                        {copiedOutput ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-                        <span>{copiedOutput ? 'Copied!' : 'Copy'}</span>
-                      </button>
-                    )}
-                  </PanelHeader>
-                  <div className="flex-1 min-h-[150px]">
-                    <CodeEditor
-                      value={outputText}
-                      onChange={() => {}}
-                      placeholder="Transformed output will appear here..."
-                      readOnly
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Transformation Options */}
-              <div className="bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden">
-                <PanelHeader title={`${CATEGORY_CONFIG[activeCategory].label} Options`} />
-                <div className="p-4">
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
-                    {filteredOptions.map((option) => (
-                      <button
-                        key={option.id}
-                        onClick={() => handleTransform(option)}
-                        className="group flex flex-col items-start p-3 rounded-xl bg-gray-50 dark:bg-slate-800/50 border border-gray-200/50 dark:border-slate-700/50 hover:border-indigo-300 dark:hover:border-indigo-500/50 hover:bg-indigo-50/50 dark:hover:bg-indigo-900/20 transition-all duration-200 text-left"
-                      >
-                        <span className="font-medium text-sm text-gray-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-                          {option.label}
-                        </span>
-                        <span className="text-xs text-gray-500 dark:text-slate-500 mt-1 line-clamp-2">
-                          {option.description}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
+    <section className="tool-page flex min-h-[var(--tool-content-height)] min-w-0 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col gap-4 p-3 sm:p-4">
+        <div role="group" aria-label="Text operation categories" className="flex flex-wrap gap-2">
+          {(Object.keys(CATEGORY_CONFIG) as Category[]).map((category) => {
+            const config = CATEGORY_CONFIG[category];
+            const selected = activeCategory === category;
+            return (
+              <button
+                key={category}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => {
+                  inputRevision.current += 1;
+                  setPasteError('');
+                  if (category === 'replace') setHasOpenedReplacer(true);
+                  setActiveCategory(category);
+                }}
+                className={selected ? 'tool-primary' : 'tool-secondary'}
+              >
+                {config.icon}
+                {config.label}
+              </button>
+            );
+          })}
         </div>
-      </main>
 
-      {/* Status Bar - only show for non-replace categories */}
+        {hasOpenedReplacer && (
+          <div hidden={activeCategory !== 'replace'}>
+            <TextReplacer inputText={inputText} onInputChange={updateInput} />
+          </div>
+        )}
+
+        {activeCategory !== 'replace' && (
+          <div className="grid min-w-0 flex-1 content-start gap-4 lg:grid-cols-2 lg:grid-rows-[minmax(16rem,1fr)_auto]">
+            <div className="tool-panel flex min-w-0 flex-col overflow-hidden">
+              <PanelHeader title="Input Text">
+                {!inputText && (
+                  <button type="button" onClick={() => updateInput(DEFAULT_TEXT)} className="tool-secondary">
+                    Load example
+                  </button>
+                )}
+                <button type="button" onClick={handlePaste} className="tool-secondary">Paste</button>
+                <CopyButton text={inputText} ariaLabel="Copy input" />
+                <button type="button" onClick={() => updateInput('')} disabled={!inputText} className="tool-secondary">
+                  <TrashIcon size={14} />
+                  Clear
+                </button>
+              </PanelHeader>
+              {pasteError && <p role="status" className="px-3 pt-2 text-sm text-red-700 dark:text-red-300">{pasteError}</p>}
+              <div className="h-56 lg:h-auto lg:min-h-56 lg:flex-1">
+                <CodeEditor
+                  value={inputText}
+                  ariaLabel="Input text"
+                  onChange={updateInput}
+                  placeholder="Enter or paste your text…"
+                />
+              </div>
+            </div>
+            <div className="tool-panel min-w-0 lg:col-start-1 lg:row-start-2">
+              <div role="group" aria-label={CATEGORY_CONFIG[activeCategory].label} className="flex flex-wrap gap-2 p-3">
+                {filteredOptions.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    disabled={!inputText}
+                    title={option.description}
+                    className="tool-secondary"
+                    onClick={() => setResult({ text: option.transform(inputText), label: option.label })}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="tool-panel flex min-w-0 flex-col overflow-hidden lg:col-start-2 lg:row-span-2 lg:row-start-1">
+              <PanelHeader title={result ? `Output · ${result.label}` : 'Output'}>
+                <button
+                  type="button"
+                  disabled={!result}
+                  onClick={() => result && updateInput(result.text)}
+                  className="tool-secondary"
+                >
+                  Use as input
+                </button>
+                <CopyButton text={outputText} ariaLabel="Copy output" />
+              </PanelHeader>
+              <div className="h-56 lg:h-auto lg:min-h-56 lg:flex-1">
+                <CodeEditor
+                  value={outputText}
+                  ariaLabel="Transformed output"
+                  placeholder={result ? 'The result is empty' : 'Transformed output will appear here…'}
+                  readOnly
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
       {activeCategory !== 'replace' && (
-        <TextStatusBar
-          inputStats={inputStats}
-          outputStats={outputStats}
-          hasOutput={!!outputText}
-        />
+        <TextStatusBar inputStats={inputStats} outputStats={outputStats} hasOutput={Boolean(result)} />
       )}
-    </div>
+    </section>
   );
 };
 

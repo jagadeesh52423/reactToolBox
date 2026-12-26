@@ -12,9 +12,10 @@ export interface ToastConfig {
 interface ToastNotificationProps {
   toast: ToastConfig | null;
   onClose: () => void;
+  action?: { label: string; onClick: () => void };
 }
 
-export default function ToastNotification({ toast, onClose }: ToastNotificationProps) {
+export default function ToastNotification({ toast, onClose, action }: ToastNotificationProps) {
   const [isVisible, setIsVisible] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
 
@@ -102,6 +103,9 @@ export default function ToastNotification({ toast, onClose }: ToastNotificationP
       <span className={`min-w-0 break-words font-medium text-sm ${styles.text}`}>
         {toast?.message}
       </span>
+      {toast && action && (
+        <button type="button" className="tool-secondary shrink-0" onClick={action.onClick}>{action.label}</button>
+      )}
       <button
         onClick={onClose}
         className="ml-2 p-1 rounded-lg text-gray-400 dark:text-slate-500 hover:text-gray-600 dark:hover:text-slate-300 hover:bg-gray-200/50 dark:hover:bg-slate-700/50 transition-colors"

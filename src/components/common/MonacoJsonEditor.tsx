@@ -1,14 +1,16 @@
 'use client';
+import * as React from 'react';
 
-import { useCallback, useRef } from 'react';
-import Editor, { type BeforeMount, type OnMount } from '@monaco-editor/react';
-import type { editor } from 'monaco-editor';
+import type { BeforeMount } from '@monaco-editor/react';
 import { useTheme } from '@/contexts/ThemeContext';
+import ResilientMonacoEditor from './ResilientMonacoEditor';
 
 interface MonacoJsonEditorProps {
   value: string;
   onChange: (value: string) => void;
   error?: string | null;
+  label?: string;
+  path?: string;
 }
 
 let jsonThemesRegistered = false;
@@ -112,34 +114,17 @@ const handleEditorWillMount: BeforeMount = (monaco) => {
   });
 };
 
-export default function MonacoJsonEditor({ value, onChange }: MonacoJsonEditorProps) {
-  const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
+export default function MonacoJsonEditor({ value, onChange, label = 'JSON input', path }: MonacoJsonEditorProps) {
   const { resolvedTheme } = useTheme();
 
-  const handleEditorMount: OnMount = useCallback((editorInstance) => {
-    editorRef.current = editorInstance;
-
-    editorInstance.updateOptions({
-      'bracketPairColorization.enabled': true,
-    } as editor.IEditorOptions);
-  }, []);
-
-  const handleChange = useCallback(
-    (val: string | undefined) => {
-      onChange(val ?? '');
-    },
-    [onChange],
-  );
-
   return (
-    <div className="flex-1 min-h-0">
-      <Editor
-        height="100%"
+      <ResilientMonacoEditor
+        label={label}
+        path={path}
         language="json"
         value={value}
-        onChange={handleChange}
+        onChange={onChange}
         beforeMount={handleEditorWillMount}
-        onMount={handleEditorMount}
         theme={resolvedTheme === 'dark' ? 'jv-dark' : 'jv-light'}
         options={{
           minimap: { enabled: false },
@@ -165,6 +150,7 @@ export default function MonacoJsonEditor({ value, onChange }: MonacoJsonEditorPr
           scrollbar: {
             verticalScrollbarSize: 8,
             horizontalScrollbarSize: 8,
+            alwaysConsumeMouseWheel: false,
           },
           overviewRulerLanes: 0,
           hideCursorInOverviewRuler: true,
@@ -173,6 +159,5 @@ export default function MonacoJsonEditor({ value, onChange }: MonacoJsonEditorPr
           formatOnPaste: true,
         }}
       />
-    </div>
   );
 }

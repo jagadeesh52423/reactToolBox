@@ -6,6 +6,7 @@
  */
 
 import React, { useRef, useCallback } from 'react';
+import { stepWheel } from '../utils/wheelKeys';
 import { HSV } from '../models/ColorModels';
 
 interface ColorWheelPickerProps {
@@ -15,7 +16,6 @@ interface ColorWheelPickerProps {
 
 export const ColorWheelPicker: React.FC<ColorWheelPickerProps> = ({ hsv, onHsvChange }) => {
   const wheelRef = useRef<HTMLDivElement>(null);
-  const isDragging = useRef(false);
 
   const calculateHueAndSaturation = useCallback((clientX: number, clientY: number) => {
     if (!wheelRef.current) return null;
@@ -33,36 +33,37 @@ export const ColorWheelPicker: React.FC<ColorWheelPickerProps> = ({ hsv, onHsvCh
 
     // atan2 gives angle from positive x-axis (3 o'clock)
     // We need to adjust so 0° is at the top (12 o'clock) and increases clockwise
-    let angle = Math.atan2(y, x) * (180 / Math.PI);
+    const angle = Math.atan2(y, x) * (180 / Math.PI);
     // Rotate by 90° to start from top, and normalize to 0-360
-    let hue = (angle + 90 + 360) % 360;
+    const hue = (angle + 90 + 360) % 360;
 
     return { hue: Math.round(hue), saturation };
   }, []);
 
-  const handleMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    isDragging.current = true;
+  const pickAt = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const result = calculateHueAndSaturation(e.clientX, e.clientY);
     if (result !== null) {
       onHsvChange({ ...hsv, h: result.hue, s: result.saturation });
     }
   }, [hsv, onHsvChange, calculateHueAndSaturation]);
 
-  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isDragging.current) return;
-    const result = calculateHueAndSaturation(e.clientX, e.clientY);
-    if (result !== null) {
-      onHsvChange({ ...hsv, h: result.hue, s: result.saturation });
-    }
-  }, [hsv, onHsvChange, calculateHueAndSaturation]);
+  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    // Capture keeps the drag going when the pointer leaves the wheel.
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pickAt(e);
+  }, [pickAt]);
 
-  const handleMouseUp = useCallback(() => {
-    isDragging.current = false;
-  }, []);
+  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) pickAt(e);
+  }, [pickAt]);
 
-  const handleMouseLeave = useCallback(() => {
-    isDragging.current = false;
-  }, []);
+  const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    const next = stepWheel(hsv, e.key, e.shiftKey);
+    if (!next) return;
+    e.preventDefault();
+    onHsvChange(next);
+  }, [hsv, onHsvChange]);
 
   // Calculate indicator position - align with the gradient (0° at top, clockwise)
   const indicatorAngle = (hsv.h - 90) * (Math.PI / 180);
@@ -76,7 +77,15 @@ export const ColorWheelPicker: React.FC<ColorWheelPickerProps> = ({ hsv, onHsvCh
         <h3 className="text-lg font-medium mb-4 text-gray-900 dark:text-white">Color Wheel</h3>
         <div
           ref={wheelRef}
-          className="mx-auto w-64 h-64 rounded-full relative border-4 border-gray-300 dark:border-gray-600 cursor-crosshair shadow-lg overflow-hidden"
+          className="mx-auto w-64 h-64 rounded-full relative border-4 border-gray-300 dark:border-gray-600 cursor-crosshair shadow-lg overflow-hidden touch-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600"
+          role="slider"
+          tabIndex={0}
+          aria-label="Color wheel"
+          aria-describedby="color-wheel-help"
+          aria-valuemin={0}
+          aria-valuemax={360}
+          aria-valuenow={hsv.h}
+          aria-valuetext={`Hue ${hsv.h} degrees, saturation ${hsv.s}%`}
           style={{
             background: `conic-gradient(from 0deg at 50% 50%,
               hsl(0, 100%, 50%),
@@ -94,10 +103,9 @@ export const ColorWheelPicker: React.FC<ColorWheelPickerProps> = ({ hsv, onHsvCh
               hsl(360, 100%, 50%)
             )`,
           }}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseLeave}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onKeyDown={handleKeyDown}
         >
           {/* White center fade for saturation visualization */}
           <div
@@ -118,8 +126,9 @@ export const ColorWheelPicker: React.FC<ColorWheelPickerProps> = ({ hsv, onHsvCh
             }}
           />
         </div>
-        <p className="text-sm text-gray-600 dark:text-gray-400 mt-3">
-          Drag to select hue (angle) and saturation (distance from center)
+        <p id="color-wheel-help" className="text-sm text-gray-600 dark:text-gray-400 mt-3">
+          Drag to select hue (angle) and saturation (distance from center).
+          With the keyboard, left and right change hue, up and down change saturation; Shift moves by 10.
         </p>
         <div className="flex justify-center gap-4 mt-2">
           <p className="text-sm text-gray-700 dark:text-gray-300 font-medium">

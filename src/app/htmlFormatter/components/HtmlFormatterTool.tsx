@@ -4,7 +4,7 @@ import { useHTMLFormatter } from '../hooks/useHTMLFormatter';
 import { HTMLInput } from './HTMLInput';
 import { HTMLOutput } from './HTMLOutput';
 import ToastNotification from '@/components/common/ToastNotification';
-import type { ToastConfig } from '@/components/common/ToastNotification';
+import { useToast } from '@/hooks/useToast';
 import { ValidationResults } from './ValidationResults';
 import { StatusBar } from './StatusBar';
 
@@ -22,17 +22,6 @@ const DEFAULT_HTML = `<!DOCTYPE html>
 </body>
 </html>`;
 
-export type ToastType = ToastConfig['type'];
-
-/**
- * Main HTML Formatter Component - Professional Redesign
- *
- * Features:
- * - Theme-aware design (light/dark)
- * - Status bar with HTML statistics
- * - Professional header with icon-based toolbar
- * - Responsive two-panel layout
- */
 const HtmlFormatterTool: React.FC = () => {
   const {
     inputHTML,
@@ -48,104 +37,84 @@ const HtmlFormatterTool: React.FC = () => {
     updateInput,
     updateIndentSize,
     formatHTML,
-    copyToClipboard,
     clearInput,
     loadFile,
     downloadFormattedHTML,
   } = useHTMLFormatter(DEFAULT_HTML);
 
-  const [toast, setToast] = useState<ToastConfig | null>(null);
+  const { toast, showToast, clearToast } = useToast();
   const [showValidation, setShowValidation] = useState(false);
 
-  const showToast = (message: string, type: ToastType) => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3000);
-  };
-
   const handleFormat = () => {
-    formatHTML();
-    if (!error) {
-      showToast('HTML formatted successfully!', 'success');
+    clearToast();
+    if (formatHTML()) {
+      showToast('HTML formatted');
       setShowValidation(true);
     }
   };
 
-  const handleCopy = async () => {
-    const success = await copyToClipboard();
-    showToast(
-      success ? 'Copied to clipboard!' : 'Failed to copy',
-      success ? 'success' : 'error'
-    );
-  };
-
   const handleFileLoad = (content: string, filename: string) => {
     loadFile(content, filename);
-    showToast(`File "${filename}" loaded!`, 'success');
+    showToast(`Loaded ${filename}`);
   };
 
   const handleDownload = () => {
-    downloadFormattedHTML();
-    showToast('Downloaded successfully!', 'success');
-  };
-
-  const handleClear = () => {
-    clearInput();
-    setShowValidation(false);
+    try {
+      if (downloadFormattedHTML()) showToast('Download started');
+    } catch {
+      showToast('Download failed', 'error');
+    }
   };
 
   return (
-    <div className="h-[var(--tool-content-height)] flex flex-col bg-gradient-to-br from-gray-50 via-gray-100 to-gray-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-      {/* Main Content */}
-      <main className="flex-1 p-6 overflow-hidden min-h-0">
-        <div className="w-full h-full flex flex-col gap-4">
-          {/* Two Panel Layout */}
-          <div className="grid gap-6 flex-1 min-h-0 grid-cols-1 lg:grid-cols-2">
-            {/* Left Panel - Input */}
-            <HTMLInput
-              value={inputHTML}
-              onChange={updateInput}
-              onClear={handleClear}
-              onFileLoad={handleFileLoad}
-              onFormat={handleFormat}
-              indentSize={indentSize}
-              onIndentSizeChange={updateIndentSize}
-              currentFilename={currentFilename}
-              error={error}
-              disabled={!inputHTML.trim()}
-            />
+    <section className="tool-page flex min-h-[var(--tool-content-height)] min-w-0 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col gap-4 p-3 sm:p-4">
+        <div className="grid min-w-0 gap-4 lg:flex-1 lg:grid-cols-2 lg:auto-rows-fr">
+          <HTMLInput
+            value={inputHTML}
+            onChange={(value) => { clearToast(); updateInput(value); }}
+            onClear={() => { clearToast(); clearInput(); }}
+            onLoadExample={() => loadFile(DEFAULT_HTML, '')}
+            onFileLoad={handleFileLoad}
+            onFileError={(message) => showToast(message, 'error')}
+            onFormat={handleFormat}
+            indentSize={indentSize}
+            onIndentSizeChange={(size) => { clearToast(); updateIndentSize(size); }}
+            currentFilename={currentFilename}
+            error={error}
+          />
 
-            {/* Right Panel - Output */}
-            <HTMLOutput
-              highlightedHTML={highlightedHTML}
-              formattedHTML={formattedHTML}
-              onCopy={handleCopy}
-              onDownload={handleDownload}
-              stats={outputStats}
-              hasContent={showOutput && !!formattedHTML}
-            />
-          </div>
-
-          {/* Validation Results */}
-          {showValidation && validationResult && (
-            <ValidationResults
-              validationResult={validationResult}
-              onClose={() => setShowValidation(false)}
-            />
-          )}
+          <HTMLOutput
+            highlightedHTML={highlightedHTML}
+            formattedHTML={formattedHTML}
+            onDownload={handleDownload}
+            onReuse={() => {
+              updateInput(formattedHTML);
+              showToast('Formatted HTML moved to the input');
+            }}
+          />
         </div>
-      </main>
 
-      {/* Status Bar */}
+        {validationResult && (
+          showValidation ? (
+            <ValidationResults validationResult={validationResult} onClose={() => setShowValidation(false)} />
+          ) : (
+            <button type="button" onClick={() => setShowValidation(true)} className="tool-secondary self-start">
+              Show validation
+            </button>
+          )
+        )}
+      </div>
+
       <StatusBar
         inputStats={inputStats}
         outputStats={outputStats}
         hasOutput={showOutput}
         error={error}
+        valid={validationResult?.valid}
       />
-
-      {/* Toast Notification */}
-      <ToastNotification toast={toast} onClose={() => setToast(null)} />
-    </div>
+      <ToastNotification toast={toast} onClose={clearToast} />
+    </section>
   );
 };
 

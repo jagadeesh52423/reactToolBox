@@ -5,7 +5,7 @@
  * Follows Separation of Concerns and Single Responsibility principles
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { ColorService } from '../services/ColorService';
 import {
@@ -23,124 +23,56 @@ import {
 export const useColorPicker = (initialColor: string = '#3498db') => {
   const [colorService] = useState(() => new ColorService());
   const [persistedHex, setPersistedHex] = useLocalStorage<string>('reactToolBox_colorPicker_color', initialColor);
-  const [colorState, setColorState] = useState<ColorState>(() =>
-    colorService.getColorState(initialColor)
-  );
-  const [hasHydrated, setHasHydrated] = useState(false);
-
-  // Restore persisted hex color after localStorage hydration
-  useEffect(() => {
-    if (!hasHydrated) {
-      setHasHydrated(true);
-      if (persistedHex !== initialColor && colorService.isValidHex(persistedHex)) {
-        setColorState(colorService.getColorState(persistedHex));
-      }
-    }
-  }, [persistedHex, hasHydrated, initialColor, colorService]);
+  const [editedColor, setEditedColor] = useState<ColorState | null>(null);
+  const colorState = useMemo(() => {
+    if (editedColor?.hex === persistedHex) return editedColor;
+    const hex = typeof persistedHex === 'string' && colorService.isValidHex(persistedHex)
+      ? colorService.formatHex(persistedHex)
+      : initialColor;
+    return colorService.getColorState(hex);
+  }, [editedColor, persistedHex, initialColor, colorService]);
   const [colorHistory, setColorHistory] = useState<string[]>([]);
   const [activeFormatTab, setActiveFormatTab] = useState<ColorFormat>(ColorFormat.HEX);
   const [activePickerTab, setActivePickerTab] = useState<PickerTab>(PickerTab.INPUTS);
   const [selectedPalette, setSelectedPalette] = useState<PaletteName>('material');
   const [notification, setNotification] = useState<Notification | null>(null);
 
-  /**
-   * Update all color formats when hex changes and persist to localStorage
-   */
-  useEffect(() => {
-    const newColorState = colorService.getColorState(colorState.hex);
-    setColorState(newColorState);
-    setPersistedHex(colorState.hex);
-  }, [colorState.hex, colorService, setPersistedHex]);
+  const setColor = useCallback((hex: string, channels?: Partial<Omit<ColorState, 'hex'>>) => {
+    setEditedColor({ ...colorService.getColorState(hex), ...channels });
+    setPersistedHex(hex);
+  }, [colorService, setPersistedHex]);
 
-  /**
-   * Update hex color
-   */
-  const updateHex = useCallback(
-    (newHex: string) => {
-      if (colorService.isValidHex(newHex)) {
-        const formattedHex = colorService.formatHex(newHex);
-        setColorState((prev) => ({ ...prev, hex: formattedHex }));
-      }
-    },
-    [colorService]
-  );
+  const updateHex = useCallback((hex: string) => {
+    if (colorService.isValidHex(hex)) setColor(colorService.formatHex(hex));
+  }, [colorService, setColor]);
 
-  /**
-   * Update RGB color
-   */
-  const updateRgb = useCallback(
-    (color: 'r' | 'g' | 'b', value: number) => {
-      if (value >= 0 && value <= 255) {
-        const newRgb = { ...colorState.rgb, [color]: value };
-        const newHex = colorService.updateFromRgb(newRgb);
-        setColorState((prev) => ({ ...prev, hex: newHex, rgb: newRgb }));
-      }
-    },
-    [colorState.rgb, colorService]
-  );
+  const setRgb = useCallback((rgb: RGB) => {
+    setColor(colorService.updateFromRgb(rgb), { rgb });
+  }, [colorService, setColor]);
 
-  /**
-   * Update HSL color
-   */
-  const updateHsl = useCallback(
-    (param: 'h' | 's' | 'l', value: number) => {
-      const maxValue = param === 'h' ? 360 : 100;
-      if (value >= 0 && value <= maxValue) {
-        const newHsl = { ...colorState.hsl, [param]: value };
-        const newHex = colorService.updateFromHsl(newHsl);
-        setColorState((prev) => ({ ...prev, hex: newHex, hsl: newHsl }));
-      }
-    },
-    [colorState.hsl, colorService]
-  );
+  const setHsl = useCallback((hsl: HSL) => {
+    setColor(colorService.updateFromHsl(hsl), { hsl });
+  }, [colorService, setColor]);
 
-  /**
-   * Update HSV color
-   */
-  const updateHsv = useCallback(
-    (param: 'h' | 's' | 'v', value: number) => {
-      const maxValue = param === 'h' ? 360 : 100;
-      if (value >= 0 && value <= maxValue) {
-        const newHsv = { ...colorState.hsv, [param]: value };
-        const newHex = colorService.updateFromHsv(newHsv);
-        setColorState((prev) => ({ ...prev, hex: newHex, hsv: newHsv }));
-      }
-    },
-    [colorState.hsv, colorService]
-  );
+  const setHsv = useCallback((hsv: HSV) => {
+    setColor(colorService.updateFromHsv(hsv), { hsv });
+  }, [colorService, setColor]);
 
-  /**
-   * Set RGB object
-   */
-  const setRgb = useCallback(
-    (rgb: RGB) => {
-      const newHex = colorService.updateFromRgb(rgb);
-      setColorState((prev) => ({ ...prev, hex: newHex, rgb }));
-    },
-    [colorService]
-  );
+  const updateRgb = useCallback((color: keyof RGB, value: number) => {
+    if (value >= 0 && value <= 255) setRgb({ ...colorState.rgb, [color]: value });
+  }, [colorState.rgb, setRgb]);
 
-  /**
-   * Set HSL object
-   */
-  const setHsl = useCallback(
-    (hsl: HSL) => {
-      const newHex = colorService.updateFromHsl(hsl);
-      setColorState((prev) => ({ ...prev, hex: newHex, hsl }));
-    },
-    [colorService]
-  );
+  const updateHsl = useCallback((param: keyof HSL, value: number) => {
+    if (value >= 0 && value <= (param === 'h' ? 360 : 100)) {
+      setHsl({ ...colorState.hsl, [param]: value });
+    }
+  }, [colorState.hsl, setHsl]);
 
-  /**
-   * Set HSV object
-   */
-  const setHsv = useCallback(
-    (hsv: HSV) => {
-      const newHex = colorService.updateFromHsv(hsv);
-      setColorState((prev) => ({ ...prev, hex: newHex, hsv }));
-    },
-    [colorService]
-  );
+  const updateHsv = useCallback((param: keyof HSV, value: number) => {
+    if (value >= 0 && value <= (param === 'h' ? 360 : 100)) {
+      setHsv({ ...colorState.hsv, [param]: value });
+    }
+  }, [colorState.hsv, setHsv]);
 
   /**
    * Generate random color
@@ -151,22 +83,38 @@ export const useColorPicker = (initialColor: string = '#3498db') => {
   }, [colorService, updateHex]);
 
   /**
+   * Show notification
+   */
+  const showNotification = useCallback(
+    (message: string, type: 'success' | 'error' | 'info') => {
+      setNotification({ message, type });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!notification) return;
+    const timer = setTimeout(() => setNotification(null), 3000);
+    return () => clearTimeout(timer);
+  }, [notification]);
+
+  /**
    * Use eyedropper API
    */
   const useEyedropper = useCallback(async () => {
     if (typeof window !== 'undefined' && 'EyeDropper' in window) {
       try {
-        // @ts-ignore - EyeDropper is experimental
+        // @ts-expect-error - EyeDropper is experimental
         const eyeDropper = new EyeDropper();
         const result = await eyeDropper.open();
         updateHex(result.sRGBHex);
-      } catch (error) {
+      } catch {
         showNotification('Eyedropper cancelled', 'info');
       }
     } else {
       showNotification('Eyedropper API is not supported in this browser', 'error');
     }
-  }, [updateHex]);
+  }, [showNotification, updateHex]);
 
   /**
    * Save color to history
@@ -174,11 +122,11 @@ export const useColorPicker = (initialColor: string = '#3498db') => {
   const saveToHistory = useCallback(() => {
     if (!colorHistory.includes(colorState.hex)) {
       setColorHistory((prev) => [colorState.hex, ...prev].slice(0, 20));
-      showNotification('Color saved to history', 'success');
+      showNotification('Color saved for this session', 'success');
     } else {
       showNotification('Color already in history', 'info');
     }
-  }, [colorState.hex, colorHistory]);
+  }, [colorHistory, colorState.hex, showNotification]);
 
   /**
    * Clear color history
@@ -186,7 +134,7 @@ export const useColorPicker = (initialColor: string = '#3498db') => {
   const clearHistory = useCallback(() => {
     setColorHistory([]);
     showNotification('History cleared', 'success');
-  }, []);
+  }, [showNotification]);
 
   /**
    * Copy color to clipboard
@@ -198,22 +146,11 @@ export const useColorPicker = (initialColor: string = '#3498db') => {
       try {
         await navigator.clipboard.writeText(textToCopy);
         showNotification(`Copied ${format.toUpperCase()} color to clipboard`, 'success');
-      } catch (error) {
-        showNotification('Failed to copy to clipboard', 'error');
+      } catch {
+        showNotification('Copy failed. Select the color value and copy it manually.', 'error');
       }
     },
-    [colorService, colorState]
-  );
-
-  /**
-   * Show notification
-   */
-  const showNotification = useCallback(
-    (message: string, type: 'success' | 'error' | 'info') => {
-      setNotification({ message, type });
-      setTimeout(() => setNotification(null), 3000);
-    },
-    []
+    [colorService, colorState, showNotification]
   );
 
   /**

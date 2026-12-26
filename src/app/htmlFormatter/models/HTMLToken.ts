@@ -30,6 +30,7 @@ export interface HTMLToken {
   tagName?: string;
   attributes?: string;
   displayType?: TagDisplayType;
+  spaceBefore?: boolean; // whitespace preceded this token in the source
 }
 
 /**

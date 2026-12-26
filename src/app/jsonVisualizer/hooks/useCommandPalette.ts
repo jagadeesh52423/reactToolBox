@@ -1,4 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
+import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
+
+export const JSON_SEARCH_SHORTCUT = 'Ctrl/⌘+Shift+K';
 
 export interface UseCommandPaletteReturn {
   isOpen: boolean;
@@ -37,12 +40,10 @@ export function useCommandPalette(): UseCommandPaletteReturn {
     setIsOpen(prev => !prev);
   }, []);
 
+  useKeyboardShortcut('k', toggle, { ctrl: true, shift: true });
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault();
-        toggle();
-      }
       if (e.key === 'Escape' && isOpen) {
         e.preventDefault();
         close();
@@ -50,7 +51,7 @@ export function useCommandPalette(): UseCommandPaletteReturn {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, toggle, close]);
+  }, [isOpen, close]);
 
   return { isOpen, mode, navigateText, setNavigateText, open, close, toggle, setMode };
 }

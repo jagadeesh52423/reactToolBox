@@ -1,23 +1,7 @@
 import type { MetadataRoute } from 'next';
 import { SITE_URL } from '@/lib/seo';
 
-const TOOL_ROUTES: string[] = [
-  '/base64',
-  '/colorPicker',
-  '/cronParser',
-  '/csvConverter',
-  '/htmlFormatter',
-  '/jsonCompare',
-  '/jsonVisualizer',
-  '/markdownPreview',
-  '/mermaidEditor',
-  '/regexTester',
-  '/textCompare',
-  '/textTable',
-  '/textUtilities',
-  '/timestampConverter',
-  '/uuidGenerator',
-];
+import { tools } from '@/lib/tools';
 
 const LEGAL_ROUTES: string[] = ['/privacy', '/terms'];
 
@@ -26,7 +10,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
 
   return [
     { url: SITE_URL, lastModified, changeFrequency: 'monthly', priority: 1.0 },
-    ...TOOL_ROUTES.map((path) => ({
+    ...tools.map(({ path }) => ({
       url: `${SITE_URL}${path}`,
       lastModified,
       changeFrequency: 'monthly' as const,

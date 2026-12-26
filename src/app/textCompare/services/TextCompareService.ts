@@ -30,33 +30,49 @@ export class TextCompareService {
   /**
    * Computes word-level diff for a pair of lines
    */
-  public compareWords(leftLine: string, rightLine: string): WordDiffResult {
-    return this.wordDiffProcessor.computeWordDiff(leftLine, rightLine);
+  public compareWords(leftLine: string, rightLine: string, options?: DiffOptions): WordDiffResult {
+    return this.wordDiffProcessor.computeWordDiff(leftLine, rightLine, options);
   }
 
-  public compareChars(leftLine: string, rightLine: string): WordDiffResult {
-    return this.charDiffProcessor.computeCharDiff(leftLine, rightLine);
+  public compareChars(leftLine: string, rightLine: string, options?: DiffOptions): WordDiffResult {
+    return this.charDiffProcessor.computeCharDiff(leftLine, rightLine, options);
+  }
+
+  public compareSmart(leftLine: string, rightLine: string, options?: DiffOptions): WordDiffResult {
+    return this.wordDiffProcessor.computeSmartDiff(leftLine, rightLine, options);
   }
 
   /**
    * Calculates statistics about the diff
    */
   public calculateStatistics(diffResult: DiffResult): DiffStatistics {
-    const leftLines = diffResult.left.filter((line) => line.type !== DiffType.PLACEHOLDER);
-    const rightLines = diffResult.right.filter((line) => line.type !== DiffType.PLACEHOLDER);
+    let added = 0;
+    let removed = 0;
+    let modified = 0;
+    let unchanged = 0;
+    let leftLines = 0;
+    let rightLines = 0;
 
-    const added = diffResult.right.filter((line) => line.type === DiffType.ADDED).length;
-    const removed = diffResult.left.filter((line) => line.type === DiffType.REMOVED).length;
-    const modified = diffResult.left.filter((line) => line.type === DiffType.CHANGED).length;
-    const unchanged = diffResult.left.filter((line) => line.type === DiffType.UNCHANGED).length;
+    for (const line of diffResult.left) {
+      if (line.type !== DiffType.PLACEHOLDER) leftLines++;
+      if (line.type === DiffType.REMOVED) removed++;
+      if (line.type === DiffType.CHANGED) modified++;
+      if (line.type === DiffType.UNCHANGED) unchanged++;
+    }
+    for (const line of diffResult.right) {
+      if (line.type !== DiffType.PLACEHOLDER) rightLines++;
+      if (line.type === DiffType.ADDED) added++;
+    }
 
-    const totalLines = Math.max(leftLines.length, rightLines.length);
-    const similarity = totalLines > 0 ? ((unchanged / totalLines) * 100) : 100;
+    const totalLines = Math.max(leftLines, rightLines);
+    const similarity = unchanged === totalLines
+      ? 100
+      : Math.min(99.9, Math.round((unchanged / totalLines) * 1_000) / 10);
 
     return {
       totalLines: {
-        left: leftLines.length,
-        right: rightLines.length,
+        left: leftLines,
+        right: rightLines,
       },
       changes: {
         added,
@@ -64,7 +80,7 @@ export class TextCompareService {
         modified,
         unchanged,
       },
-      similarity: Math.round(similarity * 10) / 10, // Round to 1 decimal place
+      similarity,
     };
   }
 

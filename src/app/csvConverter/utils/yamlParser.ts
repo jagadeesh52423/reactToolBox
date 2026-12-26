@@ -1,83 +1,46 @@
-/**
- * YAML Parser/Serializer using js-yaml
- *
- * Converts between YAML and the ParsedData format used by the CSV Converter.
- * Handles sequences of mappings (the most common data structure for tabular data).
- */
-
 import yaml from 'js-yaml';
-import type { ParsedData } from './csvParser';
+import { ExactNumber, toExact } from '../../../lib/exactJson';
+import { createStructuredData, getStructuredValue, type ParsedData } from './parsedData';
 
-/**
- * Parse a YAML string into structured data.
- */
-export function parseYAML(text: string): ParsedData {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    return { headers: [], rows: [] };
-  }
+// Missing from @types/js-yaml.
+const { int, float } = (yaml as unknown as { types: Record<'int' | 'float', yaml.Type & { options: yaml.TypeConstructorOptions }> }).types;
 
-  const parsed = yaml.load(trimmed);
-
-  // Handle array of objects (sequence of mappings)
-  if (Array.isArray(parsed)) {
-    if (parsed.length === 0) {
-      return { headers: [], rows: [] };
-    }
-
-    // Extract headers from union of all keys
-    const headerSet = new Set<string>();
-    for (const item of parsed) {
-      if (item && typeof item === 'object') {
-        for (const key of Object.keys(item)) {
-          headerSet.add(key);
-        }
-      }
-    }
-
-    const headers = Array.from(headerSet);
-    const rows: Record<string, string>[] = parsed.map((item) => {
-      const row: Record<string, string> = {};
-      for (const h of headers) {
-        const val = item && typeof item === 'object' ? (item as Record<string, unknown>)[h] : undefined;
-        row[h] = val != null ? String(val) : '';
-      }
-      return row;
-    });
-
-    return { headers, rows };
-  }
-
-  // Handle single object
-  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-    const obj = parsed as Record<string, unknown>;
-    const headers = Object.keys(obj);
-    const row: Record<string, string> = {};
-    for (const h of headers) {
-      row[h] = obj[h] != null ? String(obj[h]) : '';
-    }
-    return { headers, rows: [row] };
-  }
-
-  return { headers: [], rows: [] };
+/** A YAML number as JSON writes it, such as 0x1f, +7, 007 or .5; null for anything else. */
+function jsonNumber(text: string): string | null {
+  const [, sign, digits] = /^([-+]?)(0(?:b[01]+|o[0-7]+|x[\dA-Fa-f]+))$/.exec(text) ?? [];
+  if (digits) return `${sign === '-' ? '-' : ''}${BigInt(digits)}`;
+  const match = /^(-|\+)?(\d*)(?:\.(\d*))?(e[-+]?\d+)?$/i.exec(text);
+  // Like js-yaml: a sign needs a digit before the point.
+  if (!match || !(match[2] || (match[3] && !match[1]))) return null;
+  const [, minus, whole, fraction, exponent = ''] = match;
+  return `${minus === '-' ? '-' : ''}${whole.replace(/^0+(?=\d)/, '') || '0'}${fraction ? `.${fraction}` : ''}${exponent}`;
 }
 
-/**
- * Serialize structured data to YAML format (sequence of mappings).
- */
+const exactNumber = (text: string) => {
+  const source = jsonNumber(text);
+  return source === null ? null : toExact(source);
+};
+
+// js-yaml's own number types, except that a number they would change becomes an ExactNumber.
+const SCHEMA = yaml.DEFAULT_SCHEMA.extend({
+  implicit: [
+    new yaml.Type('tag:yaml.org,2002:int', { ...int.options, construct: (text) => exactNumber(text) ?? int.construct(text) }),
+    new yaml.Type('tag:yaml.org,2002:float', {
+      ...float.options,
+      // js-yaml reads a number beyond the largest JS number, such as 1e400, as a string.
+      resolve: (text) => float.resolve(text) || (text !== null && jsonNumber(text) !== null),
+      construct: (text) => exactNumber(text) ?? float.construct(text),
+      predicate: (value) => value instanceof ExactNumber || float.predicate!(value),
+      represent: (value) => value instanceof ExactNumber ? value.source : (float.represent as (value: object, style: string) => string)(value, 'lowercase'),
+    }),
+  ],
+});
+
+export function parseYAML(text: string): ParsedData {
+  const value: unknown = yaml.load(text, { schema: SCHEMA });
+  return value === undefined ? { headers: [], rows: [] } : createStructuredData(value);
+}
+
 export function serializeYAML(data: ParsedData): string {
-  const { headers, rows } = data;
-  if (headers.length === 0 || rows.length === 0) {
-    return '';
-  }
-
-  const items = rows.map((row) => {
-    const obj: Record<string, string> = {};
-    for (const h of headers) {
-      obj[h] = row[h] ?? '';
-    }
-    return obj;
-  });
-
-  return yaml.dump(items, { lineWidth: -1 });
+  return yaml.dump(getStructuredValue(data), { schema: SCHEMA, lineWidth: -1 });
 }

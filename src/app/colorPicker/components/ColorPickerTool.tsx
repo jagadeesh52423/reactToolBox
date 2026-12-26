@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import {
   hexToRgb, hexToHsl, rgbToHex, hslToHex, hexToHsv, hsvToHex,
   generateRandomColor, CSS_NAMED_COLORS, COLOR_PALETTES,
-  getComplementaryColor, getAnalogousColors, getTriadicColors, rgbToHsv, hsvToRgb
+  getComplementaryColor, getAnalogousColors, getTriadicColors
 } from '../utils/colorUtils';
 import ColorHistory from './ColorHistory';
 
@@ -87,11 +87,11 @@ const ColorPickerTool: React.FC = () => {
   const handleEyedropper = async () => {
     if (!isEyedropperSupported) return;
     try {
-      // @ts-ignore - EyeDropper is experimental
+      // @ts-expect-error - EyeDropper is experimental
       const eyeDropper = new EyeDropper();
       const result = await eyeDropper.open();
       setHex(result.sRGBHex);
-    } catch (error) {
+    } catch {
       console.log('Eyedropper cancelled or failed');
     }
   };
@@ -515,7 +515,7 @@ const ColorPickerTool: React.FC = () => {
                        const distance = Math.sqrt(x * x + y * y);
                        const saturation = Math.min(100, Math.round((distance / maxRadius) * 100));
 
-                       let angle = Math.atan2(y, x) * (180 / Math.PI);
+                       const angle = Math.atan2(y, x) * (180 / Math.PI);
                        const hue = Math.round((angle + 90 + 360) % 360);
 
                        const newHsv = { ...hsv, h: hue, s: saturation };

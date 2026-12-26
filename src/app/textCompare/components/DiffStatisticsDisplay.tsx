@@ -1,49 +1,22 @@
-'use client';
-import React from 'react';
 import { DiffStatistics } from '../models/DiffModels';
 
 interface DiffStatisticsDisplayProps {
   statistics: DiffStatistics;
+  identical: boolean;
 }
 
-/**
- * Component for displaying diff statistics
- * Follows Single Responsibility Principle
- */
-export const DiffStatisticsDisplay: React.FC<DiffStatisticsDisplayProps> = ({ statistics }) => {
+export function DiffStatisticsDisplay({ statistics, identical }: DiffStatisticsDisplayProps) {
+  const { added, removed, modified } = statistics.changes;
+  const hasChanges = added + removed + modified > 0;
+  const summary = identical ? 'Texts are identical' : hasChanges ? 'Differences found' : 'Texts match with the current options';
+
   return (
-    <div className="bg-gradient-to-r from-blue-50 to-purple-50 dark:from-slate-800 dark:to-slate-700 border border-blue-200 dark:border-slate-600 rounded-lg p-4">
-      <h3 className="text-lg font-semibold mb-3 text-gray-800 dark:text-slate-100">Comparison Statistics</h3>
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {/* Similarity */}
-        <div className="bg-white dark:bg-slate-800 rounded-lg p-3 shadow-sm">
-          <div className="text-2xl font-bold text-blue-600 dark:text-blue-400">{statistics.similarity}%</div>
-          <div className="text-xs text-gray-600 dark:text-slate-400 mt-1">Similarity</div>
-        </div>
-
-        {/* Added */}
-        <div className="bg-white dark:bg-slate-800 rounded-lg p-3 shadow-sm">
-          <div className="text-2xl font-bold text-green-600 dark:text-green-400">{statistics.changes.added}</div>
-          <div className="text-xs text-gray-600 dark:text-slate-400 mt-1">Lines Added</div>
-        </div>
-
-        {/* Removed */}
-        <div className="bg-white dark:bg-slate-800 rounded-lg p-3 shadow-sm">
-          <div className="text-2xl font-bold text-red-600 dark:text-red-400">{statistics.changes.removed}</div>
-          <div className="text-xs text-gray-600 dark:text-slate-400 mt-1">Lines Removed</div>
-        </div>
-
-        {/* Modified */}
-        <div className="bg-white dark:bg-slate-800 rounded-lg p-3 shadow-sm">
-          <div className="text-2xl font-bold text-yellow-600 dark:text-yellow-400">{statistics.changes.modified}</div>
-          <div className="text-xs text-gray-600 dark:text-slate-400 mt-1">Lines Modified</div>
-        </div>
-      </div>
-
-      <div className="mt-3 text-sm text-gray-600 dark:text-slate-400">
-        Total: {statistics.totalLines.left} lines (left) vs {statistics.totalLines.right} lines (right)
-      </div>
+    <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-2 text-sm dark:border-slate-700 sm:px-4">
+      <span className={`font-medium ${hasChanges ? '' : 'text-emerald-700 dark:text-emerald-400'}`}>{summary}</span>
+      <span className="tabular-nums text-slate-600 dark:text-slate-400">{statistics.similarity}% line similarity</span>
+      <span className="tabular-nums text-emerald-700 dark:text-emerald-400">{added} added</span>
+      <span className="tabular-nums text-red-700 dark:text-red-400">{removed} removed</span>
+      <span className="tabular-nums text-amber-700 dark:text-amber-400">{modified} modified</span>
     </div>
   );
-};
+}

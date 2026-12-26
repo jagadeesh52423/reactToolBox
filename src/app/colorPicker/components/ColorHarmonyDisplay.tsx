@@ -65,22 +65,26 @@ export const ColorHarmonyDisplay: React.FC<ColorHarmonyDisplayProps> = ({
               <h4 className="font-medium dark:text-gray-200">{label}</h4>
               <p className="text-sm text-gray-600 dark:text-gray-400">{description}</p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {/* Current color */}
-              <div
-                className="w-16 h-16 rounded border-2 border-gray-400 dark:border-slate-500 cursor-pointer hover:scale-105 transition-transform"
+              <button
+                type="button"
+                aria-label={`Select current color ${currentColor}`}
+                className="w-16 h-16 rounded border-2 border-gray-400 dark:border-slate-500 focus-visible:outline-offset-2"
                 style={{ backgroundColor: currentColor }}
                 onClick={() => onColorSelect(currentColor)}
                 title={currentColor}
               />
               {/* Harmony colors */}
               {colors.map((color, index) => (
-                <div
+                <button
+                  type="button"
                   key={index}
-                  className="w-16 h-16 rounded border cursor-pointer hover:scale-105 transition-transform"
+                  className="w-16 h-16 rounded border focus-visible:outline-offset-2"
                   style={{ backgroundColor: color }}
                   onClick={() => onColorSelect(color)}
                   title={color}
+              aria-label={`Select color ${color}`}
                 />
               ))}
             </div>

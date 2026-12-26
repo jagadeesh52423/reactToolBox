@@ -1,7 +1,21 @@
 import { IHTMLHighlighter } from './IHTMLHighlighter';
+import { splitHTML } from '../parsers/HTMLTokenizer';
+
+const COMMENT_CLASS = 'text-slate-600 dark:text-slate-400';
+const DOCTYPE_CLASS = 'font-semibold text-violet-700 dark:text-violet-300';
+const TAG_CLASS = 'font-semibold text-blue-700 dark:text-blue-300';
+const NAME_CLASS = 'text-violet-700 dark:text-violet-300';
+const EQUALS_CLASS = 'text-slate-600 dark:text-slate-300';
+const VALUE_CLASS = 'text-emerald-700 dark:text-emerald-300';
+
+// Longer output is shown without colors: the page would freeze on that many elements
+const MAX_HIGHLIGHTED_LENGTH = 300_000;
+
+// Attribute name, '=' with its value, or anything else; every character is consumed, so it stays linear.
+const ATTRIBUTE_PART = /([^\s=/>"']+)(?=\s*=)|(=\s*)("[^"]*"|'[^']*'|[^\s>]+)|[^\s=/>"']+|\s+|[\s\S]/g;
 
 /**
- * Basic HTML syntax highlighter using regex-based approach
+ * Basic HTML syntax highlighter
  * Implements Strategy pattern for highlighting
  */
 export class BasicHTMLHighlighter implements IHTMLHighlighter {
@@ -10,15 +24,15 @@ export class BasicHTMLHighlighter implements IHTMLHighlighter {
   }
 
   public highlight(html: string): string {
-    // Escape HTML entities first
-    let result = this.escapeHtml(html);
+    if (html.length > MAX_HIGHLIGHTED_LENGTH) return this.escapeHtml(html);
 
-    // Apply highlighting in specific order
-    result = this.highlightComments(result);
-    result = this.highlightDoctype(result);
-    result = this.highlightTags(result);
-
-    return result;
+    return [...splitHTML(html)]
+      .map(({ kind, value }) => {
+        if (kind === 'comment') return this.span(COMMENT_CLASS, value);
+        if (kind === 'tag') return this.highlightTag(value);
+        return this.escapeHtml(value);
+      })
+      .join('');
   }
 
   /**
@@ -33,52 +47,25 @@ export class BasicHTMLHighlighter implements IHTMLHighlighter {
       .replace(/'/g, '&#039;');
   }
 
-  /**
-   * Highlights HTML comments
-   */
-  private highlightComments(html: string): string {
-    return html.replace(
-      /(&lt;!--.*?--&gt;)/g,
-      '<span class="text-gray-500">$1</span>'
-    );
+  private span(className: string, text: string): string {
+    return `<span class="${className}">${this.escapeHtml(text)}</span>`;
   }
 
-  /**
-   * Highlights DOCTYPE declarations
-   */
-  private highlightDoctype(html: string): string {
-    return html.replace(
-      /&lt;(!DOCTYPE[^&]*?)&gt;/gi,
-      '<span class="text-purple-600 font-semibold">&lt;$1&gt;</span>'
-    );
-  }
+  private highlightTag(tag: string): string {
+    if (/^<!DOCTYPE/i.test(tag)) return this.span(DOCTYPE_CLASS, tag);
 
-  /**
-   * Highlights HTML tags with attributes
-   */
-  private highlightTags(html: string): string {
-    return html.replace(
-      /&lt;(\/?)([\w-]+)([^&]*?)&gt;/g,
-      (match, slash, tagName, attributes) => {
-        let result = `<span class="text-blue-600 font-semibold">&lt;${slash}${tagName}</span>`;
+    const start = /^<\/?[a-zA-Z][^\s/>]*/.exec(tag)?.[0];
+    if (!start || !tag.endsWith('>')) return this.escapeHtml(tag);
 
-        if (attributes) {
-          result += this.highlightAttributes(attributes);
-        }
-
-        result += '<span class="text-blue-600 font-semibold">&gt;</span>';
-        return result;
+    const attributes = tag.slice(start.length, -1).replace(
+      ATTRIBUTE_PART,
+      (part, name?: string, equals?: string, value?: string) => {
+        if (name) return this.span(NAME_CLASS, name);
+        if (equals) return this.span(EQUALS_CLASS, equals) + this.span(VALUE_CLASS, value!);
+        return this.escapeHtml(part);
       }
     );
-  }
 
-  /**
-   * Highlights HTML attributes within tags
-   */
-  private highlightAttributes(attributes: string): string {
-    return attributes.replace(
-      /([\w-]+)(=)(&quot;.*?&quot;|&#039;.*?&#039;)/g,
-      '<span class="text-purple-600">$1</span><span class="text-gray-600">$2</span><span class="text-green-600">$3</span>'
-    );
+    return this.span(TAG_CLASS, start) + attributes + this.span(TAG_CLASS, '>');
   }
 }

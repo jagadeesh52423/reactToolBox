@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import EditorPanel from './EditorPanel';
 import PreviewPanel from './PreviewPanel';
@@ -55,19 +55,22 @@ function greet(name) {
  */
 export default function MarkdownPreviewTool() {
     const [markdown, setMarkdown] = useLocalStorage<string>('reactToolBox_markdownPreview_content', DEFAULT_MARKDOWN);
-    const [isEditorVisible, setIsEditorVisible] = useState<boolean>(true);
+    const [layout, setLayout] = useState<'split' | 'editor' | 'preview'>('split');
+    const isEditorVisible = layout !== 'preview';
+    const isPreviewVisible = layout !== 'editor';
 
-    const renderedHtml = useMemo(() => parseMarkdown(markdown), [markdown]);
-
-    const toggleEditorVisibility = useCallback(() => {
-        setIsEditorVisible((prev) => !prev);
-    }, []);
+    const [preview, setPreview] = useState({ source: '', html: '' });
+    const renderedHtml = preview.source === markdown ? preview.html : '';
+    useEffect(() => {
+        if (isPreviewVisible) setPreview({ source: markdown, html: parseMarkdown(markdown) });
+    }, [isPreviewVisible, markdown]);
 
     const handleClear = useCallback(() => {
         setMarkdown('');
-    }, []);
+    }, [setMarkdown]);
 
     const handleExportHtml = useCallback(() => {
+        if (!renderedHtml) return;
         const htmlDocument = buildHtmlDocument(renderedHtml);
         const blob = new Blob([htmlDocument], { type: 'text/html' });
         const url = URL.createObjectURL(blob);
@@ -81,34 +84,27 @@ export default function MarkdownPreviewTool() {
     }, [renderedHtml]);
 
     return (
-        <div className="h-[var(--tool-content-height)] flex flex-col bg-gradient-to-br from-gray-50 via-gray-100 to-gray-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-            <main className="flex-1 p-6 overflow-hidden min-h-0">
-                <div className="w-full h-full">
-                    <div
-                        className={`grid gap-6 h-full ${
-                            isEditorVisible
-                                ? 'grid-cols-1 lg:grid-cols-2'
-                                : 'grid-cols-1'
-                        }`}
-                    >
-                        {isEditorVisible && (
-                            <EditorPanel
-                                markdown={markdown}
-                                onMarkdownChange={setMarkdown}
-                                onToggleVisibility={toggleEditorVisibility}
-                                onClear={handleClear}
-                            />
-                        )}
+        <section className={`tool-page grid min-h-[var(--tool-content-height)] min-w-0 gap-4 p-3 sm:p-4 lg:h-[var(--tool-content-height)] ${layout === 'split' ? 'lg:grid-cols-2' : ''}`}>
+            <div className={isEditorVisible ? 'contents' : 'hidden'}>
+                <EditorPanel
+                    markdown={markdown}
+                    onMarkdownChange={setMarkdown}
+                    isPreviewVisible={isPreviewVisible}
+                    onTogglePreview={() => setLayout(isPreviewVisible ? 'editor' : 'split')}
+                    onHideEditor={() => setLayout('preview')}
+                    onClear={handleClear}
+                    onLoadExample={() => setMarkdown(DEFAULT_MARKDOWN)}
+                />
+            </div>
 
-                        <PreviewPanel
-                            renderedHtml={renderedHtml}
-                            isEditorVisible={isEditorVisible}
-                            onToggleEditorVisibility={toggleEditorVisibility}
-                            onExportHtml={handleExportHtml}
-                        />
-                    </div>
-                </div>
-            </main>
-        </div>
+            <div className={isPreviewVisible ? 'contents' : 'hidden'}>
+                <PreviewPanel
+                    renderedHtml={renderedHtml}
+                    isEditorVisible={isEditorVisible}
+                    onToggleEditorVisibility={() => setLayout('split')}
+                    onExportHtml={handleExportHtml}
+                />
+            </div>
+        </section>
     );
 }

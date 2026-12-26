@@ -1,3 +1,5 @@
+import { documentProfile as profile } from './utils/documentProfile';
+
 export interface GradientStop {
   offset: string;
   color: string;
@@ -29,6 +31,9 @@ export interface CustomTheme {
   // For custom themes with themeVariables
   themeVariables?: Record<string, string>;
 
+  // Extra Mermaid CSS
+  themeCSS?: string;
+
   // For gradient themes
   gradients?: GradientDef[];
   gradientTargets?: GradientTarget[];
@@ -39,6 +44,9 @@ export interface CustomTheme {
   // Preview colors (for theme selector swatches)
   previewColors: string[];
 }
+
+// White node text would also colour the arrow labels, which sit on the pale secondary colour.
+const DARK_EDGE_LABELS = '.edgeLabel, .edgeLabel .label, .edgeLabel span { color: #1f2937; }';
 
 export const CUSTOM_THEMES: CustomTheme[] = [
   // ===== BUILT-IN MERMAID THEMES =====
@@ -81,10 +89,30 @@ export const CUSTOM_THEMES: CustomTheme[] = [
 
   // ===== PROFESSIONAL THEMES =====
   {
+    id: 'documentation',
+    name: 'Documentation',
+    category: 'professional',
+    mermaidTheme: 'base',
+    suggestedBgColor: profile.paper,
+    previewColors: [profile.ink, profile.slate, profile.orange],
+    themeVariables: {
+      fontFamily: profile.sans, fontSize: '14px',
+      background: profile.paper, primaryColor: profile.paper, primaryBorderColor: profile.ink,
+      primaryTextColor: profile.ink, textColor: profile.ink, lineColor: profile.slate,
+      secondaryColor: profile.peach, tertiaryColor: '#ededed', edgeLabelBackground: profile.paper,
+      clusterBkg: '#ededed', clusterBorder: '#bfc2c8', actorBkg: profile.paper,
+      actorBorder: profile.ink, actorTextColor: profile.ink, signalColor: profile.slate,
+      signalTextColor: profile.ink, noteBkgColor: profile.peach, noteBorderColor: profile.orange,
+      noteTextColor: profile.ink, attributeBackgroundColorOdd: '#ededed',
+      attributeBackgroundColorEven: profile.paper,
+    },
+  },
+  {
     id: 'professional-corporate-blue',
     name: 'Corporate Blue',
     category: 'professional',
     mermaidTheme: 'base',
+    themeCSS: DARK_EDGE_LABELS,
     themeVariables: {
       primaryColor: '#1565C0',
       primaryTextColor: '#ffffff',
@@ -100,6 +128,7 @@ export const CUSTOM_THEMES: CustomTheme[] = [
     name: 'Warm Earth',
     category: 'professional',
     mermaidTheme: 'base',
+    themeCSS: DARK_EDGE_LABELS,
     themeVariables: {
       primaryColor: '#8D6E63',
       primaryTextColor: '#ffffff',
@@ -115,6 +144,7 @@ export const CUSTOM_THEMES: CustomTheme[] = [
     name: 'Minimalist Gray',
     category: 'professional',
     mermaidTheme: 'base',
+    themeCSS: DARK_EDGE_LABELS,
     themeVariables: {
       primaryColor: '#546E7A',
       primaryTextColor: '#ffffff',
@@ -130,6 +160,7 @@ export const CUSTOM_THEMES: CustomTheme[] = [
     name: 'Coral Reef',
     category: 'professional',
     mermaidTheme: 'base',
+    themeCSS: DARK_EDGE_LABELS,
     themeVariables: {
       primaryColor: '#FF7043',
       primaryTextColor: '#ffffff',
@@ -147,6 +178,7 @@ export const CUSTOM_THEMES: CustomTheme[] = [
     name: 'Ocean Breeze',
     category: 'gradient',
     mermaidTheme: 'base',
+    themeCSS: DARK_EDGE_LABELS,
     themeVariables: {
       primaryColor: '#0288D1',
       primaryTextColor: '#ffffff',
@@ -178,6 +210,7 @@ export const CUSTOM_THEMES: CustomTheme[] = [
     name: 'Sunset Glow',
     category: 'gradient',
     mermaidTheme: 'base',
+    themeCSS: DARK_EDGE_LABELS,
     themeVariables: {
       primaryColor: '#FF6F00',
       primaryTextColor: '#ffffff',
@@ -209,6 +242,7 @@ export const CUSTOM_THEMES: CustomTheme[] = [
     name: 'Emerald Forest',
     category: 'gradient',
     mermaidTheme: 'base',
+    themeCSS: DARK_EDGE_LABELS,
     themeVariables: {
       primaryColor: '#2E7D32',
       primaryTextColor: '#ffffff',
@@ -240,6 +274,7 @@ export const CUSTOM_THEMES: CustomTheme[] = [
     name: 'Royal Purple',
     category: 'gradient',
     mermaidTheme: 'base',
+    themeCSS: DARK_EDGE_LABELS,
     themeVariables: {
       primaryColor: '#6A1B9A',
       primaryTextColor: '#ffffff',
@@ -271,6 +306,7 @@ export const CUSTOM_THEMES: CustomTheme[] = [
     name: 'Rose Gold',
     category: 'gradient',
     mermaidTheme: 'base',
+    themeCSS: DARK_EDGE_LABELS,
     themeVariables: {
       primaryColor: '#C2185B',
       primaryTextColor: '#ffffff',

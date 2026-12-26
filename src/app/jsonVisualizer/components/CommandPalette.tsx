@@ -1,16 +1,19 @@
 'use client';
 
 import { useRef, useEffect } from 'react';
-import { CommandPaletteProps, JsonValueType, TYPE_STYLES } from '../models/JsonModels';
+import { CommandPaletteProps, JsonPath, JsonValueType, TYPE_STYLES } from '../models/JsonModels';
 import { SearchIcon, XIcon } from '@/components/shared/Icons';
+import { JSON_SEARCH_SHORTCUT } from '../hooks/useCommandPalette';
+import { jsonPath } from '../../jsonCompare/utils/compareJson';
+import { splitPath } from '../utils/userInput';
 
 const TYPE_DOT_COLORS: Record<JsonValueType, string> = {
-  [JsonValueType.STRING]: 'var(--jv-type-string, #16a34a)',
-  [JsonValueType.NUMBER]: 'var(--jv-type-number, #2563eb)',
-  [JsonValueType.BOOLEAN]: 'var(--jv-type-boolean, #9333ea)',
-  [JsonValueType.NULL]: 'var(--jv-type-null, #6b7280)',
-  [JsonValueType.ARRAY]: 'var(--jv-type-array, #d97706)',
-  [JsonValueType.OBJECT]: 'var(--jv-type-object, #0891b2)',
+  [JsonValueType.STRING]: 'var(--jv-string)',
+  [JsonValueType.NUMBER]: 'var(--jv-number)',
+  [JsonValueType.BOOLEAN]: 'var(--jv-boolean)',
+  [JsonValueType.NULL]: 'var(--jv-null)',
+  [JsonValueType.ARRAY]: 'var(--jv-key)',
+  [JsonValueType.OBJECT]: 'var(--jv-bracket)',
   [JsonValueType.UNKNOWN]: 'var(--jv-text-muted)',
 };
 
@@ -32,13 +35,16 @@ export default function CommandPalette({
   onSuggestionIndexChange,
 }: CommandPaletteProps) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const overlayRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
+  // showModal keeps focus inside; close() returns it to where it was.
   useEffect(() => {
-    if (isOpen) {
-      setTimeout(() => inputRef.current?.focus(), 50);
-    }
+    const dialog = dialogRef.current;
+    if (!isOpen || !dialog) return;
+    dialog.showModal();
+    inputRef.current?.focus();
+    return () => dialog.close();
   }, [isOpen]);
 
   // Scroll selected suggestion into view
@@ -51,8 +57,6 @@ export default function CommandPalette({
     }
   }, [selectedSuggestionIndex, mode]);
 
-  if (!isOpen) return null;
-
   const isNavigate = mode === 'navigate';
   const currentInput = isNavigate ? (navigateText ?? '') : searchText;
   const handleInputChange = isNavigate
@@ -60,7 +64,7 @@ export default function CommandPalette({
     : onSearchTextChange;
 
   const handleOverlayClick = (e: React.MouseEvent) => {
-    if (e.target === overlayRef.current) {
+    if (e.target === dialogRef.current) {
       onClose();
     }
   };
@@ -98,14 +102,16 @@ export default function CommandPalette({
   ];
 
   return (
-    <div
-      ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh] jv-animate-fade-in"
-      style={{ background: 'rgba(0, 0, 0, 0.5)', backdropFilter: 'blur(4px)' }}
+    <dialog
+      ref={dialogRef}
+      aria-label="JSON search"
+      className="mx-auto mb-auto mt-[15vh] w-[calc(100%-2rem)] max-w-xl bg-transparent p-0 backdrop:bg-black/50 backdrop:backdrop-blur-sm jv-animate-fade-in"
       onClick={handleOverlayClick}
+      // Also reached by the browser's own Escape handling.
+      onClose={() => { if (isOpen) onClose(); }}
     >
-      <div
-        className="w-full max-w-xl rounded-xl shadow-2xl border overflow-hidden jv-animate-scale-in"
+      {isOpen && <div
+        className="w-full rounded-xl shadow-2xl border overflow-hidden jv-animate-scale-in"
         style={{
           background: 'var(--jv-bg-panel)',
           borderColor: 'var(--jv-border)',
@@ -117,6 +123,7 @@ export default function CommandPalette({
           <input
             ref={inputRef}
             type="text"
+            aria-label={isNavigate ? 'Path to navigate to' : mode === 'search' ? 'Search keys and values' : 'Filter nodes'}
             value={currentInput}
             onChange={(e) => handleInputChange(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -134,6 +141,7 @@ export default function CommandPalette({
           {currentInput && (
             <button
               onClick={() => handleInputChange('')}
+              aria-label="Clear"
               className="p-1 rounded transition-colors"
               style={{ color: 'var(--jv-text-muted)' }}
             >
@@ -162,7 +170,7 @@ export default function CommandPalette({
               className="px-3 py-1 rounded-full text-xs font-medium transition-all"
               style={{
                 background: mode === key ? 'var(--jv-accent)' : 'var(--jv-bg-secondary)',
-                color: mode === key ? '#ffffff' : 'var(--jv-text-secondary)',
+                color: mode === key ? 'var(--jv-bg-panel)' : 'var(--jv-text-secondary)',
                 fontFamily: 'var(--jv-font-sans)',
               }}
             >
@@ -249,7 +257,7 @@ export default function CommandPalette({
                       fontFamily: 'var(--jv-font-mono)',
                     }}
                   >
-                    {renderHighlightedPath(suggestion.pathString, navigateText ?? '')}
+                    {renderHighlightedPath(suggestion.path, navigateText ?? '')}
                   </span>
 
                   {/* Type badge */}
@@ -302,29 +310,27 @@ export default function CommandPalette({
             )}
           </span>
           <span className="text-xs" style={{ color: 'var(--jv-text-muted)', fontFamily: 'var(--jv-font-mono)' }}>
-            {isNavigate ? '↑↓ Navigate  Tab Drill  ⏎ Go' : '⌘K to toggle'}
+            {isNavigate ? '↑↓ Navigate  Tab Drill  ⏎ Go' : `${JSON_SEARCH_SHORTCUT} to toggle`}
           </span>
         </div>
-      </div>
-    </div>
+      </div>}
+    </dialog>
   );
 }
 
 /** Highlight matched segments in the path string */
-function renderHighlightedPath(pathString: string, input: string) {
-  if (!input) return pathString;
+function renderHighlightedPath(path: JsonPath, input: string) {
+  if (!input) return path.reduce(jsonPath, '');
 
-  const pathParts = pathString.split('.');
-  const inputParts = input.replace(/\.$/, '').split('.');
+  const inputParts = splitPath(input);
 
-  return pathParts.map((part, i) => {
-    const segment = inputParts[i] || '';
-    const isMatched = i < inputParts.length && segment.length > 0;
+  return path.map((_, i) => {
+    const before = path.slice(0, i).reduce(jsonPath, '');
+    const part = path.slice(0, i + 1).reduce(jsonPath, '').slice(before.length);
 
     return (
       <span key={i}>
-        {i > 0 && <span style={{ color: 'var(--jv-text-muted)' }}>.</span>}
-        {isMatched ? <b>{part}</b> : part}
+        {inputParts[i] ? <b>{part}</b> : part}
       </span>
     );
   });

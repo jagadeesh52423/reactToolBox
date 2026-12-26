@@ -1,128 +1,73 @@
 'use client';
 
-import React, { useState, useMemo, useRef, useCallback } from 'react';
+import { useContext, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
-import { tools, categoryOrder, type ToolCategory } from '@/components/ToolsNavigation';
+import { useRouter } from 'next/navigation';
+import { searchTools, categoryOrder } from '@/lib/tools';
+import { Favorites, FavoriteButton, ToolIcon } from '@/components/ToolsNavigation';
 
-const categoryIcons: Record<ToolCategory, string> = {
-  'Data & JSON': '{ }',
-  'Text': 'Aa',
-  'Web & Code': '</>',
-  'Design & Visual': '🎨',
-  'Utilities': '⚙',
-};
+const filters = ['All tools', 'Favorites', ...categoryOrder] as const;
 
 export default function HomePage() {
-  const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<ToolCategory | 'All'>('All');
-  const searchRef = useRef<HTMLInputElement>(null);
-  const focusSearch = useCallback(() => searchRef.current?.focus(), []);
-  useKeyboardShortcut('k', focusSearch, { ctrl: true });
-  const resetFilters = () => { setSearch(''); setCategoryFilter('All'); searchRef.current?.focus(); };
-
-  const filteredTools = useMemo(() => {
-    const candidates = categoryFilter === 'All' ? tools : tools.filter((tool) => tool.category === categoryFilter);
-    if (!search.trim()) return candidates;
-    const query = search.trim().toLowerCase();
-    return candidates.filter(
-      (t) =>
-        t.name.toLowerCase().includes(query) ||
-        t.description.toLowerCase().includes(query) ||
-        t.category.toLowerCase().includes(query)
-    );
-  }, [search, categoryFilter]);
-
-  const toolsByCategory = useMemo(() => {
-    const map = new Map<ToolCategory, typeof tools>();
-    for (const cat of categoryOrder) {
-      const catTools = filteredTools.filter((t) => t.category === cat);
-      if (catTools.length > 0) {
-        map.set(cat, catTools);
-      }
-    }
-    return map;
-  }, [filteredTools]);
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<typeof filters[number]>('All tools');
+  const { paths } = useContext(Favorites);
+  const input = useRef<HTMLInputElement>(null);
+  const router = useRouter();
+  const results = searchTools(query, paths).filter(tool =>
+    category === 'All tools' || (category === 'Favorites' ? paths.includes(tool.path) : category === tool.category)
+  );
+  const emptyFavorites = category === 'Favorites' && !paths.length;
 
   return (
-    <div className="container mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-12">
-      <div className="text-center mb-8">
-        <h1 className="text-4xl font-bold mb-3">React ToolBox</h1>
-        <p className="text-lg text-gray-600 dark:text-gray-400 max-w-2xl mx-auto mb-6">
-          Everyday developer tasks, one toolbox. Find a tool to compare, convert, format, or create.
-        </p>
-
-        {/* Search */}
-        <div className="max-w-md mx-auto relative">
-          <input
-            ref={searchRef}
-            type="search"
-            aria-label="Search developer tools"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by name, task, or category…"
-            className="w-full pl-4 pr-12 py-3 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 text-base"
-          />
-          {search && (
-            <button
-              aria-label="Clear search"
-              onClick={() => { setSearch(''); searchRef.current?.focus(); }}
-              className="absolute right-1 h-11 w-11 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-            >
-              ✕
-            </button>
-          )}
+    <div className="min-h-[calc(100dvh-4rem)] bg-slate-50 dark:bg-slate-950">
+      <div className="mx-auto max-w-6xl px-4 sm:px-8 py-8 sm:py-12">
+        <div className="flex flex-col gap-5 md:flex-row md:items-center justify-between">
+          <div>
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 dark:text-white">Developer tools</h1>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">Star your go-to tools to keep them at the top.</p>
+          </div>
+          <div className="relative w-full md:max-w-sm">
+            <svg aria-hidden="true" className="pointer-events-none absolute left-4 top-4 text-slate-400" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input ref={input} aria-label="Search developer tools" value={query} onChange={e => setQuery(e.target.value)}
+              onKeyDown={e => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Escape') setQuery('');
+                if (e.key === 'Enter' && results.length) router.push(results[0].path);
+              }}
+              placeholder="Filter by tool, task or format…"
+              className="w-full rounded-xl border border-slate-200 bg-white h-[50px] px-11 shadow-sm dark:bg-slate-900 dark:border-slate-700"/>
+            {query && <button aria-label="Clear search" onClick={() => { setQuery(''); input.current?.focus(); }} className="absolute top-1 right-1 size-10 text-xl">×</button>}
+          </div>
         </div>
-      </div>
-
-      <div role="group" aria-label="Filter tools by category" className="mb-5 flex flex-wrap justify-center gap-2">
-        {(['All', ...categoryOrder] as const).map((category) => (
-          <button key={category} type="button" aria-pressed={categoryFilter === category} onClick={() => setCategoryFilter(category)} className={`min-h-11 rounded-full border px-4 py-2 text-sm font-medium transition-colors ${categoryFilter === category ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-200 bg-white text-gray-600 hover:border-blue-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'}`}>
-            {category}
-          </button>
-        ))}
-      </div>
-      <p role="status" className="mb-6 text-center text-sm text-gray-500 dark:text-gray-400">
-        {filteredTools.length} {filteredTools.length === 1 ? 'tool' : 'tools'}{search.trim() ? ` matching “${search.trim()}”` : ' available'}
-      </p>
-      {toolsByCategory.size === 0 && (
-        <div className="text-center text-gray-500 dark:text-gray-400 py-8">
-          <p className="mb-2 font-medium text-gray-900 dark:text-gray-100">No tools match your search.</p>
-          <p>Try another keyword or reset your filters.</p>
-          <button type="button" onClick={resetFilters} className="mt-4 min-h-11 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700">Show all tools</button>
+        <div role="group" aria-label="Filter tools by category" className="mt-7 flex flex-wrap gap-2">
+          {filters.map(filter => <button key={filter} aria-pressed={filter === category} onClick={() => setCategory(filter)}
+            className="rounded-full border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-600 hover:border-blue-400 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300 aria-pressed:border-blue-600 aria-pressed:bg-blue-600 aria-pressed:text-white dark:aria-pressed:bg-blue-600 dark:aria-pressed:text-white">
+            {filter}{filter === 'Favorites' && paths.length > 0 ? ' · ' + paths.length : ''}
+          </button>)}
         </div>
-      )}
-
-      <div className="space-y-8">
-        {Array.from(toolsByCategory.entries()).map(([category, catTools]) => (
-          <section key={category}>
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-2">
-              <span className="font-mono text-base">{categoryIcons[category]}</span>
-              {category}
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {catTools.map((tool) => (
-                <Link
-                  key={tool.path}
-                  href={tool.path}
-                  className="group p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-blue-300 dark:hover:border-blue-600 hover:shadow-md transition-all"
-                >
-                  <div className="flex items-center gap-3 mb-1">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 dark:bg-blue-950 text-lg font-mono text-blue-600 dark:text-blue-400">
-                      {tool.icon}
-                    </span>
-                    <span className="font-semibold text-gray-900 dark:text-gray-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-                      {tool.name}
-                    </span>
+        <p role="status" className="my-5 text-sm text-slate-500 dark:text-slate-400">{results.length} {results.length === 1 ? 'tool' : 'tools'}{query.trim() && results.length > 0 ? ' · Enter opens ' + results[0].name : ''}</p>
+        {!results.length && <div className="text-center py-12 rounded-xl border border-dashed border-slate-300 dark:border-slate-700">
+          <p>{emptyFavorites ? 'Star a tool to add it to your favorites.' : 'No matching tools. Try a different keyword or category.'}</p>
+          <button onClick={() => { setQuery(''); setCategory('All tools'); input.current?.focus(); }} className="mt-4 text-blue-600 dark:text-blue-400 font-semibold">Show all tools</button>
+        </div>}
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {results.map(tool => (
+            <article key={tool.path} className="relative rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:shadow-md hover:border-blue-400 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-blue-500">
+              <Link href={tool.path} className="block p-5 h-full rounded-2xl group">
+                <div className="flex items-center gap-3 pr-8">
+                  <ToolIcon tool={tool}/>
+                  <div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">{tool.category}</p>
+                    <h2 className="font-semibold tracking-tight group-hover:text-blue-600 dark:group-hover:text-blue-400">{tool.name}</h2>
                   </div>
-                  <p className="text-sm text-gray-500 dark:text-gray-400 mt-3 leading-relaxed">
-                    {tool.description}
-                  </p>
-                </Link>
-              ))}
-            </div>
-          </section>
-        ))}
+                </div>
+                <p className="mt-4 text-sm leading-relaxed text-slate-600 dark:text-slate-400">{tool.description}</p>
+              </Link>
+              <div className="absolute top-3 right-2"><FavoriteButton tool={tool}/></div>
+            </article>
+          ))}
+        </div>
       </div>
     </div>
   );

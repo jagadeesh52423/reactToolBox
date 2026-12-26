@@ -1,5 +1,140 @@
-import { HTMLToken, TokenType, TagDisplayType } from '../models/HTMLToken';
+import { HTMLToken, TokenType } from '../models/HTMLToken';
 import { HTMLTagConfig } from '../config/HTMLTagConfig';
+
+export interface HTMLSegment {
+  kind: 'text' | 'tag' | 'comment' | 'raw';
+  value: string;
+  isClosed?: boolean; // "<g/>" in SVG or MathML; elsewhere a browser ignores the slash
+}
+
+// '<' only opens markup before a letter, '/', '!' or '?'; otherwise it is text.
+const MARKUP_START = /<(?=[a-zA-Z/!?])/g;
+
+// A browser reads no markup inside these
+const RAW_TEXT_TAGS = new Set(['script', 'style', 'textarea', 'title', 'iframe', 'noembed', 'noframes', 'xmp']);
+
+// Browsers may drop a line break, but not a space, between two East Asian characters or next to a zero-width space
+const KEEPS_LINE_BREAK = /[\u2e80-\uffef]{2}|\u200b/;
+
+const isSpace = (char: string | undefined) => char !== undefined && ' \t\n\f\r'.includes(char);
+
+/** Reads attributes from `from` as a browser does; `end` is the index after the closing '>', or -1 if there is none. */
+export function readAttributes(html: string, from: number): { attributes: Map<string, string>; end: number } {
+  const attributes = new Map<string, string>();
+  let pos = from;
+  const skipSpaces = () => { while (isSpace(html[pos])) pos++; };
+
+  while (pos < html.length) {
+    if (html[pos] === '>') return { attributes, end: pos + 1 };
+    if (html[pos] === '/' || isSpace(html[pos])) {
+      pos++;
+      continue;
+    }
+
+    const nameStart = pos++;
+    while (pos < html.length && !'=/>'.includes(html[pos]) && !isSpace(html[pos])) pos++;
+    const name = html.slice(nameStart, pos).toLowerCase();
+    let value = '';
+    skipSpaces();
+    if (html[pos] === '=') {
+      pos++;
+      skipSpaces();
+      const quote = html[pos];
+      const valueStart = pos;
+      if (quote === '"' || quote === "'") {
+        pos = html.indexOf(quote, valueStart + 1);
+        if (pos === -1) break;
+        value = html.slice(valueStart + 1, pos++);
+      } else {
+        while (pos < html.length && html[pos] !== '>' && !isSpace(html[pos])) pos++;
+        value = html.slice(valueStart, pos);
+      }
+    }
+    if (!attributes.has(name)) attributes.set(name, value);
+  }
+  return { attributes, end: -1 };
+}
+
+/** Matches the start of a tag at `from`, up to the end of its name. */
+function matchTagStart(html: string, from: number): RegExpExecArray | null {
+  const tagStart = /<\/?([a-zA-Z][^ \t\n\f\r/>]*)/y;
+  tagStart.lastIndex = from;
+  return tagStart.exec(html);
+}
+
+function findRawTextEnd(html: string, from: number, name: string): number {
+  const marker = /<!--(?!-*>)|-->|<(\/?)([a-z]+)(?=[ \t\n\f\r/>])/gi;
+  marker.lastIndex = from;
+  // In a script, "<!-- <script>" makes the next "</script>" part of the script
+  let inComment = false;
+  let inNestedScript = false;
+  for (let match = marker.exec(html); match; match = marker.exec(html)) {
+    const [text, slash, tagName] = match;
+    if (!tagName) {
+      inComment = name === 'script' && text !== '-->';
+      inNestedScript &&= inComment;
+    } else if (tagName.toLowerCase() === name) {
+      if (slash && !inNestedScript) return match.index;
+      inNestedScript = !slash && inComment;
+    }
+  }
+  return html.length;
+}
+
+/**
+ * Splits HTML into consecutive segments that join back to the input exactly. They are yielded one at a time,
+ * because a list of all of them fills the browser's memory on a large file.
+ * The content of a raw text element is one 'raw' segment; an unterminated tag or comment runs to the end.
+ */
+export function* splitHTML(html: string): Generator<HTMLSegment> {
+  const endAfter = (terminator: string, from: number) => {
+    const index = html.indexOf(terminator, from);
+    return index === -1 ? html.length : index + terminator.length;
+  };
+  let inSvgOrMath = false;
+  let pos = 0;
+
+  while (pos < html.length) {
+    MARKUP_START.lastIndex = pos;
+    const start = MARKUP_START.exec(html)?.index ?? html.length;
+    if (start > pos) yield { kind: 'text', value: html.slice(pos, start) };
+    if (start === html.length) break;
+
+    const tagStart = matchTagStart(html, start);
+    if (!tagStart) {
+      const isCData = inSvgOrMath && html.startsWith('<![CDATA[', start);
+      if (isCData) {
+        pos = endAfter(']]>', start);
+      } else if (html.startsWith('<!--', start)) {
+        const terminator = /--!?>/g;
+        terminator.lastIndex = start + 2;
+        pos = terminator.exec(html) ? terminator.lastIndex : html.length;
+      } else {
+        pos = endAfter('>', start);
+      }
+      const value = html.slice(start, pos);
+      yield { kind: isCData || /^<!DOCTYPE/i.test(value) ? 'tag' : 'comment', value };
+      continue;
+    }
+
+    const name = tagStart[1].toLowerCase();
+    const { end } = readAttributes(html, start + tagStart[0].length);
+    pos = end === -1 ? html.length : end;
+    const value = html.slice(start, pos);
+    const isOpening = value[1] !== '/';
+    const isClosed: boolean = isOpening && inSvgOrMath && value.endsWith('/>');
+    yield { kind: 'tag', value, isClosed };
+
+    if (name === 'svg' || name === 'math') inSvgOrMath = isOpening && !value.endsWith('/>');
+    else if (name === 'foreignobject') inSvgOrMath = !isOpening || isClosed;
+
+    if (isOpening && !isClosed && RAW_TEXT_TAGS.has(name)) {
+      const rawEnd = findRawTextEnd(html, pos, name);
+      if (rawEnd > pos) yield { kind: 'raw', value: html.slice(pos, rawEnd) };
+      pos = rawEnd;
+    }
+  }
+}
 
 /**
  * Tokenizer class for parsing HTML into tokens
@@ -7,9 +142,6 @@ import { HTMLTagConfig } from '../config/HTMLTagConfig';
  */
 export class HTMLTokenizer {
   private tagConfig: HTMLTagConfig;
-
-  // Raw text elements - content should not be parsed as HTML
-  private static readonly RAW_TEXT_TAGS = new Set(['script', 'style', 'textarea', 'pre']);
 
   constructor() {
     this.tagConfig = HTMLTagConfig.getInstance();
@@ -22,139 +154,66 @@ export class HTMLTokenizer {
    */
   public tokenize(html: string): HTMLToken[] {
     const tokens: HTMLToken[] = [];
-    let pos = 0;
-    const len = html.length;
+    let spaceBefore = false;
+    // Element whose content is being copied as written, and how many of its name are open
+    let verbatimTag = '';
+    let depth = 0;
+    let verbatim = '';
 
-    while (pos < len) {
-      // Look for the next tag
-      const tagStart = html.indexOf('<', pos);
+    const endVerbatim = () => {
+      if (verbatim) tokens.push({ type: TokenType.RAW_TEXT, content: verbatim, tagName: verbatimTag });
+      verbatimTag = '';
+      verbatim = '';
+    };
 
-      if (tagStart === -1) {
-        // No more tags, rest is text
-        const text = html.slice(pos);
-        const normalizedText = this.normalizeTextWhitespace(text, false, false);
-        if (normalizedText) {
-          tokens.push({
-            type: TokenType.TEXT,
-            content: normalizedText,
-          });
+    for (const { kind, value, isClosed } of splitHTML(html)) {
+      const token: HTMLToken | null = kind === 'tag' ? this.parseTag(value) : null;
+
+      if (verbatimTag) {
+        if (token?.tagName === verbatimTag && !isClosed) depth += token.type === TokenType.TAG_CLOSE ? -1 : 1;
+        if (depth > 0) {
+          verbatim += value;
+          continue;
         }
-        break;
+        endVerbatim();
       }
 
-      // Add text before the tag
-      if (tagStart > pos) {
-        const text = html.slice(pos, tagStart);
-        // Determine if we need to preserve leading/trailing spaces
-        const prevToken = tokens.length > 0 ? tokens[tokens.length - 1] : null;
-        const preserveLeading = prevToken !== null && this.isInlineToken(prevToken);
-
-        // Peek at next tag to see if it's inline
-        const nextTagEnd = html.indexOf('>', tagStart);
-        const nextTag = nextTagEnd !== -1 ? html.slice(tagStart, nextTagEnd + 1) : '';
-        const nextTagName = this.extractTagName(nextTag);
-        const preserveTrailing = !!(nextTagName && this.tagConfig.isInline(nextTagName));
-
-        const normalizedText = this.normalizeTextWhitespace(text, preserveLeading, preserveTrailing);
-        if (normalizedText) {
-          tokens.push({
-            type: TokenType.TEXT,
-            content: normalizedText,
-          });
-        }
-      }
-
-      // Find end of tag
-      const tagEnd = html.indexOf('>', tagStart);
-      if (tagEnd === -1) {
-        // Malformed HTML - treat rest as text
-        const text = html.slice(tagStart);
-        tokens.push({
-          type: TokenType.TEXT,
-          content: text,
+      if (kind === 'raw') {
+        tokens.push({ type: TokenType.RAW_TEXT, content: value, tagName: tokens[tokens.length - 1].tagName });
+      } else if (kind === 'text') {
+        // HTML whitespace only: a non-breaking space is content.
+        const text = value.replace(/[ \t\n\f\r]+/g, (space, offset: number) => {
+          const around = value.charAt(offset - 1) + value.charAt(offset + space.length);
+          return space.includes('\n') && KEEPS_LINE_BREAK.test(around) ? '\n' : ' ';
         });
-        break;
-      }
-
-      const tag = html.slice(tagStart, tagEnd + 1);
-      const token = this.parseTag(tag);
-      tokens.push(token);
-
-      pos = tagEnd + 1;
-
-      // Check if this is a raw text element opening tag
-      if (token.type === TokenType.TAG_OPEN && token.tagName &&
-          HTMLTokenizer.RAW_TEXT_TAGS.has(token.tagName)) {
-        // Find the closing tag and preserve content
-        const closeTagPattern = new RegExp(`</${token.tagName}>`, 'i');
-        const closeMatch = html.slice(pos).match(closeTagPattern);
-
-        if (closeMatch && closeMatch.index !== undefined) {
-          const rawContent = html.slice(pos, pos + closeMatch.index);
-
-          // Add raw content as a special token (preserve whitespace)
-          if (rawContent) {
-            tokens.push({
-              type: TokenType.RAW_TEXT,
-              content: rawContent,
-              tagName: token.tagName,
-            });
-          }
-
-          // Add the closing tag
-          const closeTag = closeMatch[0];
-          tokens.push({
-            type: TokenType.TAG_CLOSE,
-            content: closeTag,
-            tagName: token.tagName,
-            displayType: this.tagConfig.getDisplayType(token.tagName),
-          });
-
-          pos = pos + closeMatch.index + closeTag.length;
+        const content = text.replace(/^[ \n]|[ \n]$/g, '');
+        if (!content) {
+          spaceBefore = true;
+          continue;
+        }
+        tokens.push({ type: TokenType.TEXT, content, spaceBefore: spaceBefore || isSpace(text[0]) });
+        spaceBefore = isSpace(text[text.length - 1]);
+        continue;
+      } else {
+        tokens.push({ ...(token ?? { type: TokenType.COMMENT, content: value }), spaceBefore });
+        if (token && !isClosed && this.keepsWhitespace(token)) {
+          verbatimTag = token.tagName!;
+          depth = 1;
         }
       }
+      spaceBefore = false;
     }
+    endVerbatim();
 
     return tokens;
   }
 
-  /**
-   * Check if a token is an inline element
-   */
-  private isInlineToken(token: HTMLToken): boolean {
-    if (token.type === TokenType.TEXT) return true;
-    if (token.displayType === TagDisplayType.INLINE) return true;
-    if (token.tagName && this.tagConfig.isInline(token.tagName)) return true;
-    return false;
-  }
-
-  /**
-   * Normalizes whitespace in text content while preserving important spaces
-   * @param text - The text to normalize
-   * @param preserveLeading - Keep at least one leading space if original had whitespace
-   * @param preserveTrailing - Keep at least one trailing space if original had whitespace
-   */
-  private normalizeTextWhitespace(text: string, preserveLeading: boolean, preserveTrailing: boolean): string {
-    const hadLeadingSpace = /^\s/.test(text);
-    const hadTrailingSpace = /\s$/.test(text);
-
-    // Normalize internal whitespace
-    let normalized = text
-      .replace(/\r\n/g, '\n')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-    if (!normalized) return '';
-
-    // Restore important spaces for inline content
-    if (preserveLeading && hadLeadingSpace) {
-      normalized = ' ' + normalized;
-    }
-    if (preserveTrailing && hadTrailingSpace) {
-      normalized = normalized + ' ';
-    }
-
-    return normalized;
+  private keepsWhitespace({ type, tagName = '', content }: HTMLToken): boolean {
+    if (!tagName || type === TokenType.TAG_CLOSE || this.tagConfig.isSelfClosing(tagName)) return false;
+    if (tagName === 'pre' || tagName === 'listing') return true;
+    const { attributes } = readAttributes(content, tagName.length + 1);
+    return attributes.get('xml:space') === 'preserve'
+      || /white-space(?:-collapse)?\s*:\s*(?:pre|break-spaces)/i.test(attributes.get('style') ?? '');
   }
 
   /**
@@ -162,32 +221,19 @@ export class HTMLTokenizer {
    */
   private parseTag(tag: string): HTMLToken {
     // DOCTYPE declaration
-    if (tag.match(/^<!DOCTYPE/i)) {
-      return {
-        type: TokenType.DOCTYPE,
-        content: tag,
-      };
+    if (/^<!DOCTYPE/i.test(tag)) {
+      return { type: TokenType.DOCTYPE, content: tag };
     }
 
-    // HTML comment
-    if (tag.startsWith('<!--')) {
-      return {
-        type: TokenType.COMMENT,
-        content: tag,
-      };
-    }
+    const tagName = matchTagStart(tag, 0)?.[1].toLowerCase();
 
-    // CDATA section
-    if (tag.startsWith('<![CDATA[')) {
-      return {
-        type: TokenType.TEXT,
-        content: tag,
-      };
+    // CDATA section or an unterminated tag
+    if (!tagName || !tag.endsWith('>')) {
+      return { type: TokenType.TEXT, content: tag };
     }
 
     // Closing tag
     if (tag.startsWith('</')) {
-      const tagName = this.extractTagName(tag);
       return {
         type: TokenType.TAG_CLOSE,
         content: tag,
@@ -197,7 +243,6 @@ export class HTMLTokenizer {
     }
 
     // Opening or self-closing tag
-    const tagName = this.extractTagName(tag);
     const isSelfClosing = tag.endsWith('/>') || this.tagConfig.isSelfClosing(tagName);
 
     return {
@@ -205,23 +250,7 @@ export class HTMLTokenizer {
       content: tag,
       tagName,
       displayType: this.tagConfig.getDisplayType(tagName),
-      attributes: this.extractAttributes(tag),
+      attributes: tag.slice(tagName.length + 1, tag.endsWith('/>') ? -2 : -1).trim(),
     };
-  }
-
-  /**
-   * Extracts tag name from a tag string
-   */
-  private extractTagName(tag: string): string {
-    const match = tag.match(/<\/?([a-zA-Z][a-zA-Z0-9-]*)/i);
-    return match ? match[1].toLowerCase() : '';
-  }
-
-  /**
-   * Extracts attributes from a tag string
-   */
-  private extractAttributes(tag: string): string {
-    const match = tag.match(/<[a-zA-Z][a-zA-Z0-9-]*\s+([^>]*?)\/?>$/i);
-    return match ? match[1].trim() : '';
   }
 }

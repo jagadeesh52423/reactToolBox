@@ -1,81 +1,12 @@
 'use client';
-import React, { useMemo } from 'react';
+import React from 'react';
 import { CheckCircleIcon } from '@/components/shared/Icons';
 import InlineDiff from './InlineDiff';
+import { isContainer, stringifyExact } from '@/lib/exactJson';
 
-interface DiffViewerProps {
-  left: string;
-  right: string;
-}
+import type { Difference } from '../utils/compareJson';
 
-interface Difference {
-  path: string;
-  leftValue?: unknown;
-  rightValue?: unknown;
-  type: 'added' | 'removed' | 'changed';
-}
-
-const DiffViewer: React.FC<DiffViewerProps> = ({ left, right }) => {
-  const differences = useMemo(() => {
-    try {
-      const leftObj = JSON.parse(left);
-      const rightObj = JSON.parse(right);
-      return findDifferences(leftObj, rightObj);
-    } catch (error) {
-      console.error("Error parsing JSON:", error);
-      return [];
-    }
-  }, [left, right]);
-
-  // Function to find differences between two objects
-  function findDifferences(left: unknown, right: unknown, path = ''): Difference[] {
-    if (left === right) return [];
-
-    // Different types
-    if (typeof left !== typeof right) {
-      return [{ path, leftValue: left, rightValue: right, type: 'changed' }];
-    }
-
-    // Primitive values that are different
-    if (typeof left !== 'object' || left === null || right === null) {
-      return [{ path, leftValue: left, rightValue: right, type: 'changed' }];
-    }
-
-    const differences: Difference[] = [];
-    const leftObj = left as Record<string, unknown>;
-    const rightObj = right as Record<string, unknown>;
-    const allKeys = new Set([...Object.keys(leftObj), ...Object.keys(rightObj)]);
-
-    for (const key of allKeys) {
-      const currentPath = path ? `${path}.${key}` : key;
-
-      // Key exists in left but not in right
-      if (!(key in rightObj)) {
-        differences.push({
-          path: currentPath,
-          leftValue: leftObj[key],
-          type: 'removed'
-        });
-        continue;
-      }
-
-      // Key exists in right but not in left
-      if (!(key in leftObj)) {
-        differences.push({
-          path: currentPath,
-          rightValue: rightObj[key],
-          type: 'added'
-        });
-        continue;
-      }
-
-      // Recursively compare nested objects
-      differences.push(...findDifferences(leftObj[key], rightObj[key], currentPath));
-    }
-
-    return differences;
-  }
-
+const DiffViewer = ({ differences }: { differences: Difference[] }) => {
   const getTypeStyles = (type: 'added' | 'removed' | 'changed') => {
     switch (type) {
       case 'added':
@@ -121,8 +52,8 @@ const DiffViewer: React.FC<DiffViewerProps> = ({ left, right }) => {
                   diff.type === 'changed' &&
                   diff.leftValue != null &&
                   diff.rightValue != null &&
-                  typeof diff.leftValue !== 'object' &&
-                  typeof diff.rightValue !== 'object';
+                  !isContainer(diff.leftValue) &&
+                  !isContainer(diff.rightValue);
 
                 return (
                 <tr
@@ -143,7 +74,7 @@ const DiffViewer: React.FC<DiffViewerProps> = ({ left, right }) => {
                         <InlineDiff left={diff.leftValue} right={diff.rightValue} side="left" />
                       ) : (
                         <span className={diff.type === 'removed' ? 'text-red-600 dark:text-red-400' : ''}>
-                          {JSON.stringify(diff.leftValue)}
+                          {stringifyExact(diff.leftValue)}
                         </span>
                       )
                     ) : (
@@ -156,7 +87,7 @@ const DiffViewer: React.FC<DiffViewerProps> = ({ left, right }) => {
                         <InlineDiff left={diff.leftValue} right={diff.rightValue} side="right" />
                       ) : (
                         <span className={diff.type === 'added' ? 'text-emerald-600 dark:text-emerald-400' : ''}>
-                          {JSON.stringify(diff.rightValue)}
+                          {stringifyExact(diff.rightValue)}
                         </span>
                       )
                     ) : (

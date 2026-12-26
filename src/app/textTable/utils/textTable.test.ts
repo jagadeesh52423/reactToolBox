@@ -1,9 +1,5 @@
-/**
- * Self-check for text table parse/render.
- * ponytail: no test runner in this repo — run with `npx tsx src/app/textTable/utils/textTable.test.ts`
- */
 import assert from 'node:assert';
-import { parse, render } from './textTable';
+import { parse, render, toSlackTable } from './textTable';
 
 const example = `┌─────┬──────────────┬─────────┐
 │     │  Mandatory   │  Fail   │
@@ -56,5 +52,58 @@ assert.deepStrictEqual(parse(render(pipeCell, { format: 'box', separatorEveryRow
 // Header-only table: no dangling middle border, still round-trips.
 assert.strictEqual(render({ headers: ['h'], rows: [] }, { format: 'box', separatorEveryRow: true }), '┌───┐\n│ h │\n└───┘');
 assert.deepStrictEqual(parse('┌───┐\n│ h │\n└───┘'), { headers: ['h'], rows: [] });
+
+// maxWidth: wraps within the limit, headers too, borders on every physical line.
+const long = { headers: ['id', 'description'], rows: [['1', 'a fairly long description that must wrap onto lines']] };
+const unlimited = render(long, { format: 'box', separatorEveryRow: true });
+assert.strictEqual(render(long, { format: 'box', separatorEveryRow: true, maxWidth: 0 }), unlimited);
+const wrapped = render(long, { format: 'box', separatorEveryRow: true, maxWidth: 30 });
+assert.ok(wrapped.split('\n').every((l) => [...l].length <= 30));
+assert.ok(wrapped.split('\n').length > unlimited.split('\n').length);
+assert.ok(wrapped.split('\n').filter((l) => l.startsWith('│')).every((l) => l.endsWith('│')));
+// Long word hard-breaks; markdown ignores maxWidth.
+const word = render({ headers: ['h'], rows: [['abcdefghij']] }, { format: 'ascii', separatorEveryRow: false, maxWidth: 8 });
+assert.strictEqual(word, '+------+\n| h    |\n+======+\n| abcd |\n| efgh |\n| ij   |\n+------+');
+assert.strictEqual(
+  render(long, { format: 'markdown', separatorEveryRow: false, maxWidth: 10 }),
+  render(long, { format: 'markdown', separatorEveryRow: false }),
+);
+
+// Slack table: compact, unpadded pipe table.
+const slackExample = {
+  headers: ['Due on', 'Disbursal day', 'Trackers', 'Status'],
+  rows: [
+    ['12/07 (yesterday)', 'Friday 12/04 — only about the last hour after go-live', '9', 'all done'],
+    ['12/08 (today)', 'Saturday 12/05 — first full day', '626', 'pending, fires at 17:00 IST'],
+  ],
+};
+assert.strictEqual(
+  render(slackExample, { format: 'slack', separatorEveryRow: false }),
+  '| Due on | Disbursal day | Trackers | Status |\n|---|---|---|---|\n' +
+    '| 12/07 (yesterday) | Friday 12/04 — only about the last hour after go-live | 9 | all done |\n' +
+    '| 12/08 (today) | Saturday 12/05 — first full day | 626 | pending, fires at 17:00 IST |',
+);
+// Pipes are escaped, cells are trimmed, and newlines are never silently flattened.
+assert.strictEqual(toSlackTable([['a|b', ' c '], ['x y', 'z']]), '| a\\|b | c |\n|---|---|\n| x y | z |');
+assert.strictEqual(toSlackTable([['a'], ['x\ny']]), '| a |\n|---|\n| x\\ny |');
+assert.strictEqual(toSlackTable([['a'], ['x\ny']], true), '| a |\n|---|\n| x y |');
+// Ragged rows are padded to the widest row.
+assert.strictEqual(toSlackTable([['h1'], ['a', 'b', 'c'], ['d']]), '| h1 |  |  |\n|---|---|---|\n| a | b | c |\n| d |  |  |');
+assert.strictEqual(toSlackTable([]), '');
+
+assert.deepStrictEqual(parse(wrapped), long);
+for (const format of ['ascii', 'box'] as const) {
+  const sample = { headers: ['a', 'b'], rows: [['one two', 'x'], ['red fox', 'y']] };
+  const options = { format, separatorEveryRow: false, maxWidth: 11 };
+  const grid = render(sample, options);
+  assert.deepStrictEqual(parse(grid), sample);
+  assert.ok(grid.split('\n').every(line => line.length === 11));
+  const narrow = { headers: ['abc', 'def'], rows: [['foo bar', 'xyz']] };
+  for (const maxWidth of [1, 9, 10, 12]) {
+    const output = render(narrow, { ...options, maxWidth });
+    assert.ok(output.split('\n').every(line => line.length === Math.max(9, maxWidth)));
+    assert.strictEqual(parse(output).rows.length, 1);
+  }
+}
 
 console.log('textTable: all checks passed');

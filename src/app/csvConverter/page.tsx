@@ -1,11 +1,6 @@
-import type { Metadata } from 'next';
-import CsvConverterTool from './components/CsvConverterTool';
-
-export const metadata: Metadata = {
-  title: 'CSV Converter',
-  description: 'Convert between CSV, JSON, and YAML with configurable delimiters and a table view.',
-};
+import { permanentRedirect } from 'next/navigation';
+import { tableTool } from '@/lib/tools';
 
 export default function CsvConverterPage() {
-    return <CsvConverterTool />;
+  permanentRedirect(tableTool.path);
 }

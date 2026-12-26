@@ -27,6 +27,7 @@ interface JsonViewerPanelProps {
     onCollapseAll: () => void;
     onDelete: (path: JsonPath) => void;
     onUpdate: (path: JsonPath, value: JSONValue) => void;
+    onCopy: (text: string) => void;
     onToggleEditorVisibility: () => void;
     // New optional props
     breadcrumbSegments?: BreadcrumbSegment[];
@@ -68,6 +69,7 @@ const JsonViewerPanel = forwardRef<JsonTreeViewRef, JsonViewerPanelProps>(
             onCollapseAll,
             onDelete,
             onUpdate,
+            onCopy,
             onToggleEditorVisibility,
             breadcrumbSegments,
             onBreadcrumbNavigate,
@@ -90,7 +92,7 @@ const JsonViewerPanel = forwardRef<JsonTreeViewRef, JsonViewerPanelProps>(
     ) => {
         return (
             <div
-                className="flex flex-col h-full rounded-xl border shadow-xl overflow-hidden"
+                className="tool-panel flex h-full min-h-0 flex-col overflow-hidden"
                 style={{ background: 'var(--jv-bg-panel)', borderColor: 'var(--jv-border)' }}
             >
                 {/* Header */}
@@ -99,12 +101,7 @@ const JsonViewerPanel = forwardRef<JsonTreeViewRef, JsonViewerPanelProps>(
                     {!isEditorVisible && (
                         <button
                             onClick={onToggleEditorVisibility}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all duration-200 mr-1 border"
-                            style={{
-                                color: 'var(--jv-accent)',
-                                background: 'var(--jv-bg-active)',
-                                borderColor: 'var(--jv-border)',
-                            }}
+                            className="tool-secondary"
                             title="Show editor"
                         >
                             <svg className="w-[14px] h-[14px]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -117,12 +114,8 @@ const JsonViewerPanel = forwardRef<JsonTreeViewRef, JsonViewerPanelProps>(
 
                     <button
                         onClick={onExpandAll}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border transition-all duration-200"
-                        style={{
-                            color: 'var(--jv-text-secondary)',
-                            background: 'var(--jv-bg-secondary)',
-                            borderColor: 'var(--jv-border)',
-                        }}
+                        className="tool-secondary"
+                        disabled={parsedJson === null}
                         title="Expand all nodes"
                     >
                         <ExpandIcon size={14} />
@@ -130,12 +123,8 @@ const JsonViewerPanel = forwardRef<JsonTreeViewRef, JsonViewerPanelProps>(
                     </button>
                     <button
                         onClick={onCollapseAll}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border transition-all duration-200"
-                        style={{
-                            color: 'var(--jv-text-secondary)',
-                            background: 'var(--jv-bg-secondary)',
-                            borderColor: 'var(--jv-border)',
-                        }}
+                        className="tool-secondary"
+                        disabled={parsedJson === null}
                         title="Collapse all nodes"
                     >
                         <CollapseIcon size={14} />
@@ -169,7 +158,7 @@ const JsonViewerPanel = forwardRef<JsonTreeViewRef, JsonViewerPanelProps>(
                 />
 
                 {/* Tree View */}
-                <div className="flex-1 overflow-auto p-4">
+                <div className="min-h-0 flex-1 overflow-auto p-3">
                     {parsedJson !== null ? (
                         <JsonTreeView
                             ref={ref}
@@ -177,6 +166,7 @@ const JsonViewerPanel = forwardRef<JsonTreeViewRef, JsonViewerPanelProps>(
                             searchOptions={searchOptions}
                             onDelete={onDelete}
                             onUpdate={onUpdate}
+                            onCopy={onCopy}
                             focusedPath={focusedPath}
                             onFocusChange={onFocusChange}
                             onAdd={onAdd}

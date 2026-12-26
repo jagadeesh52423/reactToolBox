@@ -12,7 +12,8 @@
  */
 
 import { JSONValue, SearchOptions, SearchResult } from '../models/JsonModels';
-import { ISearchStrategy, getSearchStrategy } from '../strategies';
+import { getSearchStrategy } from '../strategies';
+import { isContainer } from '../../../lib/exactJson';
 
 export class JsonSearchService {
     private static instance: JsonSearchService | null = null;
@@ -86,7 +87,7 @@ export class JsonSearchService {
     ): number {
         let count = 0;
 
-        if (typeof data !== 'object' || data === null) {
+        if (!isContainer(data)) {
             // Primitive value
             if (!isKeysOnly && this.matches(searchText, String(data), isFuzzy, isCaseSensitive, isRegex)) {
                 count++;
@@ -102,7 +103,7 @@ export class JsonSearchService {
             }
 
             // Check value or recurse
-            if (typeof value === 'object' && value !== null) {
+            if (isContainer(value)) {
                 count += this.countMatchesRecursive(value, searchText, isFuzzy, isCaseSensitive, isRegex, isKeysOnly);
             } else if (!isKeysOnly && this.matches(searchText, String(value), isFuzzy, isCaseSensitive, isRegex)) {
                 count++;
@@ -199,7 +200,7 @@ export class JsonSearchService {
         const matchedValues: string[] = [];
 
         // For primitives, check if value matches (skip if keys only)
-        if (typeof data !== 'object' || data === null) {
+        if (!isContainer(data)) {
             if (!isKeysOnly) {
                 const valueStr = String(data);
                 if (this.matches(searchText, valueStr, isFuzzyEnabled, isCaseSensitive, isRegexEnabled)) {
@@ -224,7 +225,7 @@ export class JsonSearchService {
             }
 
             // Check if value matches (for primitives) or has matching descendants
-            if (typeof value !== 'object' || value === null) {
+            if (!isContainer(value)) {
                 if (!isKeysOnly) {
                     const valueStr = String(value);
                     if (this.matches(searchText, valueStr, isFuzzyEnabled, isCaseSensitive, isRegexEnabled)) {
@@ -270,7 +271,7 @@ export class JsonSearchService {
     ): boolean {
         if (!searchText) return true;
 
-        if (typeof data !== 'object' || data === null) {
+        if (!isContainer(data)) {
             // For primitives, only match if not keys-only mode
             return !isKeysOnly && this.matches(searchText, String(data), isFuzzy, isCaseSensitive, isRegex);
         }
@@ -282,7 +283,7 @@ export class JsonSearchService {
             }
 
             // Check value or recurse
-            if (typeof value === 'object' && value !== null) {
+            if (isContainer(value)) {
                 return this.deepSearch(value, searchText, isFuzzy, isCaseSensitive, isRegex, isKeysOnly);
             } else {
                 // Only check primitive values if not keys-only mode
@@ -309,7 +310,7 @@ export class JsonSearchService {
         }
 
         // Check if this node has direct matches (keys or primitive values)
-        if (typeof data !== 'object' || data === null) {
+        if (!isContainer(data)) {
             // For primitives, only match if not keys-only mode
             return !isKeysOnly && this.matches(searchText, String(data), isFuzzyEnabled, isCaseSensitive, isRegexEnabled);
         }
@@ -317,7 +318,7 @@ export class JsonSearchService {
         // For objects/arrays, check immediate keys and primitive values
         return Object.entries(data).some(([key, value]) => {
             const keyMatches = this.matches(searchText, key, isFuzzyEnabled, isCaseSensitive, isRegexEnabled);
-            if (typeof value !== 'object' || value === null) {
+            if (!isContainer(value)) {
                 // Only check values if not keys-only mode
                 const valueMatches = !isKeysOnly && this.matches(searchText, String(value), isFuzzyEnabled, isCaseSensitive, isRegexEnabled);
                 return keyMatches || valueMatches;

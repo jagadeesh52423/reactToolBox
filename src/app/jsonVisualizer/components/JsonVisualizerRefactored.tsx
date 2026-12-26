@@ -1,12 +1,18 @@
 'use client';
+import { useEffect, useState } from 'react';
 
 import { useJsonVisualizer } from '../hooks/useJsonVisualizer';
 import JsonInputPanel from './JsonInputPanel';
 import JsonViewerPanel from './JsonViewerPanel';
 import ToastNotification from '@/components/common/ToastNotification';
 import StatusBar from './StatusBar';
+import SchemaCheck from './SchemaCheck';
 
 export default function JsonVisualizerRefactored() {
+    const [schema, setSchema] = useState('');
+    const [schemaOpen, setSchemaOpen] = useState(false);
+    const updateSchema = (value: string) => { setSchema(value); try { window.sessionStorage.setItem('reactToolBox_jsonVisualizer_schema', value); } catch {} };
+    useEffect(() => { try { setSchema(window.sessionStorage.getItem('reactToolBox_jsonVisualizer_schema') ?? ''); } catch { setSchema(''); } }, []);
     const {
         // State
         jsonInput,
@@ -22,6 +28,8 @@ export default function JsonVisualizerRefactored() {
 
         // Input Handlers
         handleJsonChange,
+        handleClearInput,
+        restoreClearedInput,
         handleFileUpload,
 
         // Prettify Handlers
@@ -30,6 +38,7 @@ export default function JsonVisualizerRefactored() {
 
         // Copy/Download
         handleCopy,
+        copyJsonText,
         handleDownload,
 
         // Search Handlers
@@ -80,17 +89,17 @@ export default function JsonVisualizerRefactored() {
 
     return (
         <div
-            className="h-full flex flex-col"
+            className="tool-page flex min-w-0 flex-col lg:h-[var(--tool-content-height)]"
             style={{ background: 'var(--jv-bg-primary)' }}
         >
             {/* Main Content */}
-            <main className="flex-1 p-4 overflow-hidden min-h-0">
-                <div className={`grid gap-4 h-full ${
+            <section className="min-h-0 flex-1 p-3 sm:p-4 lg:overflow-auto" aria-label="JSON visualizer workspace">
+                <div className={`grid gap-4 lg:h-full ${
                     isEditorVisible ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'
                 }`} style={{ minHeight: 0 }}>
                     {/* Left Panel - Input */}
                     {isEditorVisible && (
-                        <div className="min-h-0">
+                        <div className="h-[22rem] min-w-0 lg:h-auto lg:min-h-0">
                             <JsonInputPanel
                                 jsonInput={jsonInput}
                                 error={error}
@@ -98,18 +107,23 @@ export default function JsonVisualizerRefactored() {
                                 showPrettifyOptions={showPrettifyOptions}
                                 isVisible={isEditorVisible}
                                 onJsonChange={handleJsonChange}
+                                onClearInput={handleClearInput}
+                                onRestoreInput={restoreClearedInput}
                                 onPrettify={handlePrettify}
                                 onTogglePrettify={togglePrettifyOptions}
                                 onCopy={handleCopy}
                                 onFileUpload={handleFileUpload}
                                 onDownload={handleDownload}
                                 onToggleVisibility={toggleEditorVisibility}
+                                schemaOpen={schemaOpen}
+                                onSchemaOpen={() => setSchemaOpen(value => !value)}
                             />
+                            <SchemaCheck schema={schema} jsonInput={jsonInput} onSchemaChange={updateSchema} open={schemaOpen} />
                         </div>
                     )}
 
                     {/* Right Panel - Viewer */}
-                    <div className="min-h-0">
+                    <div className="h-96 min-w-0 lg:h-auto lg:min-h-0">
                         <JsonViewerPanel
                             ref={treeViewRef}
                             parsedJson={parsedJson}
@@ -129,6 +143,7 @@ export default function JsonVisualizerRefactored() {
                             onCollapseAll={handleCollapseAll}
                             onDelete={handleDelete}
                             onUpdate={handleUpdate}
+                            onCopy={copyJsonText}
                             onToggleEditorVisibility={toggleEditorVisibility}
                             breadcrumbSegments={breadcrumbSegments}
                             onBreadcrumbNavigate={handleBreadcrumbNavigate}
@@ -149,7 +164,7 @@ export default function JsonVisualizerRefactored() {
                         />
                     </div>
                 </div>
-            </main>
+            </section>
 
             {/* Status Bar */}
             <StatusBar

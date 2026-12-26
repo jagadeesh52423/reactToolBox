@@ -1,5 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
 import { BreadcrumbSegment, JsonPath, JSONValue, JsonValueType } from '../models/JsonModels';
+import { ExactNumber } from '../../../lib/exactJson';
 
 export interface UseBreadcrumbReturn {
   breadcrumbPath: JsonPath;
@@ -23,6 +24,7 @@ function getTypeAtPath(data: JSONValue, path: JsonPath): JsonValueType {
   }
   if (current === null) return JsonValueType.NULL;
   if (Array.isArray(current)) return JsonValueType.ARRAY;
+  if (current instanceof ExactNumber) return JsonValueType.NUMBER;
   switch (typeof current) {
     case 'string': return JsonValueType.STRING;
     case 'number': return JsonValueType.NUMBER;

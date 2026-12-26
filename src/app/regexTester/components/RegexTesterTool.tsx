@@ -3,6 +3,8 @@
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
+import { useRegexResult } from '../hooks/useRegexResult';
+import type { MatchInfo } from '../utils/evaluateRegex';
 import RegexInputBar from './RegexInputBar';
 import TestStringPanel from './TestStringPanel';
 import ResultsPanel from './ResultsPanel';
@@ -12,22 +14,11 @@ interface Flags {
     i: boolean;
     m: boolean;
     s: boolean;
+    u: boolean;
 }
 
-interface MatchInfo {
-    fullMatch: string;
-    index: number;
-    groups: Record<string, string> | null;
-    captures: string[];
-}
+const EMPTY_MATCHES: MatchInfo[] = [];
 
-/**
- * RegexTesterTool Component
- *
- * Main orchestrator for the Regex Tester tool. Manages all state
- * including the regex pattern, flags, test string, and computed matches.
- * Provides live matching with error handling for invalid patterns.
- */
 export default function RegexTesterTool() {
     const searchParams = useSearchParams();
     const urlPattern = searchParams.get('pattern');
@@ -35,7 +26,7 @@ export default function RegexTesterTool() {
     const urlTest = searchParams.get('test');
 
     const [pattern, setPattern] = useLocalStorage('reactToolBox_regexTester_pattern', '');
-    const [flags, setFlags] = useState<Flags>({ g: true, i: false, m: false, s: false });
+    const [flags, setFlags] = useState<Flags>({ g: true, i: false, m: false, s: false, u: false });
     const [testString, setTestString] = useLocalStorage('reactToolBox_regexTester_testString', '');
 
     // URL params take priority on mount
@@ -48,6 +39,7 @@ export default function RegexTesterTool() {
                 i: urlFlags.includes('i'),
                 m: urlFlags.includes('m'),
                 s: urlFlags.includes('s'),
+                u: urlFlags.includes('u'),
             });
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -60,65 +52,8 @@ export default function RegexTesterTool() {
             .join('');
     }, [flags]);
 
-    // Compute regex error (if pattern is invalid)
-    const regexError = useMemo((): string | null => {
-        if (!pattern) return null;
-        try {
-            new RegExp(pattern, flagString);
-            return null;
-        } catch (e) {
-            return e instanceof Error ? e.message : 'Invalid regular expression';
-        }
-    }, [pattern, flagString]);
-
-    // Compute matches from pattern, flags, and test string
-    const matches = useMemo((): MatchInfo[] => {
-        if (!pattern || !testString || regexError) return [];
-
-        try {
-            const regex = new RegExp(pattern, flagString);
-            const results: MatchInfo[] = [];
-
-            if (flags.g) {
-                // Global mode: find all matches
-                let match: RegExpExecArray | null;
-                // Safety limit to prevent infinite loops on zero-length matches
-                let iterations = 0;
-                const maxIterations = 10000;
-
-                while ((match = regex.exec(testString)) !== null && iterations < maxIterations) {
-                    results.push({
-                        fullMatch: match[0],
-                        index: match.index,
-                        groups: match.groups ? { ...match.groups } : null,
-                        captures: match.slice(1),
-                    });
-
-                    // Prevent infinite loop on zero-length matches
-                    if (match[0].length === 0) {
-                        regex.lastIndex++;
-                    }
-
-                    iterations++;
-                }
-            } else {
-                // Non-global mode: find first match only
-                const match = regex.exec(testString);
-                if (match) {
-                    results.push({
-                        fullMatch: match[0],
-                        index: match.index,
-                        groups: match.groups ? { ...match.groups } : null,
-                        captures: match.slice(1),
-                    });
-                }
-            }
-
-            return results;
-        } catch {
-            return [];
-        }
-    }, [pattern, flagString, testString, regexError, flags.g]);
+    const result = useRegexResult(pattern, flagString, testString);
+    const matches = result?.status === 'success' ? result.matches : EMPTY_MATCHES;
 
     const handleFlagToggle = useCallback((flag: keyof Flags) => {
         setFlags((prev) => ({ ...prev, [flag]: !prev[flag] }));
@@ -126,40 +61,32 @@ export default function RegexTesterTool() {
 
     const handlePresetSelect = useCallback((presetPattern: string) => {
         setPattern(presetPattern);
-    }, []);
+    }, [setPattern]);
 
     return (
-        <div className="h-[var(--tool-content-height)] flex flex-col bg-gradient-to-br from-gray-50 via-gray-100 to-gray-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-            {/* Regex Input Bar */}
+        <section className="tool-page flex min-h-[var(--tool-content-height)] min-w-0 flex-col gap-4 p-3 sm:p-4 lg:h-[var(--tool-content-height)]">
             <RegexInputBar
                 pattern={pattern}
                 flags={flags}
-                error={regexError}
+                error={result?.status === 'invalid' ? result.message : null}
                 onPatternChange={setPattern}
                 onFlagToggle={handleFlagToggle}
                 onPresetSelect={handlePresetSelect}
             />
-
-            {/* Main Content */}
-            <main className="flex-1 p-6 overflow-hidden min-h-0">
-                <div className="w-full h-full">
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-full">
-                        {/* Left Panel - Test String with Highlighting */}
-                        <TestStringPanel
-                            testString={testString}
-                            matches={matches}
-                            onTestStringChange={setTestString}
-                        />
-
-                        {/* Right Panel - Results */}
-                        <ResultsPanel
-                            matches={matches}
-                            pattern={pattern}
-                            testString={testString}
-                        />
-                    </div>
-                </div>
-            </main>
-        </div>
+            <div className="grid min-h-0 min-w-0 flex-1 gap-4 lg:grid-cols-2 lg:grid-rows-1">
+                <TestStringPanel
+                    testString={testString}
+                    matches={matches}
+                    onTestStringChange={setTestString}
+                />
+                <ResultsPanel
+                    matches={matches}
+                    pattern={pattern}
+                    testString={testString}
+                    flags={flagString}
+                    result={result}
+                />
+            </div>
+        </section>
     );
 }

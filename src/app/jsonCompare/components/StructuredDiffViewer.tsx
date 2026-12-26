@@ -1,9 +1,8 @@
 'use client';
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
     CheckCircleIcon,
     ChevronDownIcon,
-    ChevronRightIcon,
     BracesIcon,
     BracketsIcon,
     ExpandIcon,
@@ -12,48 +11,25 @@ import {
     LayersIcon
 } from '@/components/shared/Icons';
 import InlineDiff from './InlineDiff';
+import { ExactNumber, isContainer, stringifyExact } from '@/lib/exactJson';
 
-interface StructuredDiffViewerProps {
-    left: string;
-    right: string;
-}
-
-type DiffType = 'added' | 'removed' | 'changed' | 'unchanged';
-
-interface DiffResult {
-    type: DiffType;
-    leftValue?: unknown;
-    rightValue?: unknown;
-    children?: Record<string, DiffResult>;
-}
+import { jsonPath, type DiffType, type DiffResult } from '../utils/compareJson';
 
 type ViewMode = 'diffs' | 'full';
 
-const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right }) => {
+const StructuredDiffViewer = ({ diffTree }: { diffTree: DiffResult }) => {
     const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set(['root']));
     const [viewMode, setViewMode] = useState<ViewMode>('diffs');
 
-    // Build diff tree
-    const diffTree = useMemo(() => {
-        try {
-            const leftObj = JSON.parse(left);
-            const rightObj = JSON.parse(right);
-            return buildDiff(leftObj, rightObj);
-        } catch (error) {
-            console.error("Error parsing JSON:", error);
-            return null;
-        }
-    }, [left, right]);
-
     // Initially expand all paths with changes
-    useMemo(() => {
+    useEffect(() => {
         if (diffTree) {
             const pathsToExpand = new Set<string>(['root']);
             const collectChangedPaths = (diff: DiffResult, path: string) => {
                 if (diff.children) {
                     Object.entries(diff.children).forEach(([key, child]) => {
-                        const childPath = path ? `${path}.${key}` : key;
-                        if (hasChanges(child)) {
+                        const childPath = jsonPath(path, key);
+                        if (child.hasChanges) {
                             pathsToExpand.add(path);
                             pathsToExpand.add(childPath);
                             collectChangedPaths(child, childPath);
@@ -65,51 +41,6 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
             setExpandedPaths(pathsToExpand);
         }
     }, [diffTree]);
-
-    function buildDiff(left: unknown, right: unknown): DiffResult {
-        // Both are the same
-        if (left === right) {
-            return { type: 'unchanged', leftValue: left, rightValue: right };
-        }
-
-        // One is undefined
-        if (left === undefined) {
-            return { type: 'added', rightValue: right };
-        }
-        if (right === undefined) {
-            return { type: 'removed', leftValue: left };
-        }
-
-        // Different types
-        if (typeof left !== typeof right || Array.isArray(left) !== Array.isArray(right)) {
-            return { type: 'changed', leftValue: left, rightValue: right };
-        }
-
-        // Both are objects/arrays
-        if (typeof left === 'object' && left !== null && typeof right === 'object' && right !== null) {
-            const leftObj = left as Record<string, unknown>;
-            const rightObj = right as Record<string, unknown>;
-            const allKeys = new Set([...Object.keys(leftObj), ...Object.keys(rightObj)]);
-            const children: Record<string, DiffResult> = {};
-
-            allKeys.forEach(key => {
-                children[key] = buildDiff(leftObj[key], rightObj[key]);
-            });
-
-            return { type: 'unchanged', leftValue: left, rightValue: right, children };
-        }
-
-        // Primitives that differ
-        return { type: 'changed', leftValue: left, rightValue: right };
-    }
-
-    function hasChanges(diff: DiffResult): boolean {
-        if (diff.type !== 'unchanged') return true;
-        if (diff.children) {
-            return Object.values(diff.children).some(child => hasChanges(child));
-        }
-        return false;
-    }
 
     const toggleExpanded = useCallback((path: string) => {
         setExpandedPaths(prev => {
@@ -129,7 +60,7 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
         const collectPaths = (diff: DiffResult, path: string) => {
             if (diff.children) {
                 Object.entries(diff.children).forEach(([key, child]) => {
-                    const childPath = path ? `${path}.${key}` : key;
+                    const childPath = jsonPath(path, key);
                     allPaths.add(childPath);
                     collectPaths(child, childPath);
                 });
@@ -186,13 +117,13 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
         if (typeof value === 'string') {
             return <span className="text-green-600 dark:text-green-400">&quot;{value}&quot;</span>;
         }
-        if (typeof value === 'number') {
-            return <span className="text-blue-600 dark:text-blue-400">{value}</span>;
+        if (typeof value === 'number' || value instanceof ExactNumber) {
+            return <span className="text-blue-600 dark:text-blue-400">{String(value)}</span>;
         }
         if (typeof value === 'boolean') {
             return <span className="text-purple-600 dark:text-purple-400">{value.toString()}</span>;
         }
-        return <span>{String(value)}</span>;
+        return <span>{stringifyExact(value)}</span>;
     };
 
     // Render a tree node
@@ -202,14 +133,13 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
         path: string,
         level: number,
         isArrayItem: boolean = false,
-        isLast: boolean = false
     ): React.ReactNode => {
-        const currentPath = path ? `${path}.${key}` : key;
+        const currentPath = jsonPath(path, key);
         const isExpanded = expandedPaths.has(currentPath);
         const hasChildren = diff.children && Object.keys(diff.children).length > 0;
         const value = diff.type === 'removed' ? diff.leftValue : diff.rightValue ?? diff.leftValue;
         const isArray = Array.isArray(value);
-        const isObject = typeof value === 'object' && value !== null;
+        const isObject = isContainer(value);
         const itemCount = isObject ? Object.keys(value).length : 0;
 
         // For changed values, show before/after with inline highlights when both sides are
@@ -218,8 +148,8 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
         const canInlineDiff =
             diff.leftValue != null &&
             diff.rightValue != null &&
-            typeof diff.leftValue !== 'object' &&
-            typeof diff.rightValue !== 'object';
+            !isContainer(diff.leftValue) &&
+            !isContainer(diff.rightValue);
 
         const renderChangedValue = () => (
             <div className="flex items-center gap-2 flex-wrap">
@@ -272,6 +202,8 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
                         {/* Expand/Collapse Icon for objects/arrays */}
                         {hasChildren ? (
                             <button
+                                aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${currentPath}`}
+                                aria-expanded={isExpanded}
                                 className="w-5 h-5 flex items-center justify-center rounded text-gray-400 dark:text-slate-500 hover:text-gray-600 dark:hover:text-slate-300 hover:bg-gray-300/50 dark:hover:bg-slate-600/50 transition-all"
                                 onClick={(e) => {
                                     e.stopPropagation();
@@ -338,9 +270,9 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
                             {/* Vertical connector line */}
                             <div className="absolute left-0 top-0 bottom-4 w-px bg-gradient-to-b from-gray-300/50 dark:from-slate-600/50 to-transparent" />
 
-                            {Object.entries(diff.children!).map(([childKey, childDiff], index, arr) => {
+                            {Object.entries(diff.children!).map(([childKey, childDiff]) => {
                                 // Skip unchanged children unless they have changed descendants (only in diffs mode)
-                                if (viewMode === 'diffs' && childDiff.type === 'unchanged' && !hasChanges(childDiff)) {
+                                if (viewMode === 'diffs' && !childDiff.hasChanges) {
                                     return null;
                                 }
                                 return renderNode(
@@ -348,8 +280,7 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
                                     childDiff,
                                     currentPath,
                                     level + 1,
-                                    isArray,
-                                    index === arr.length - 1
+                                    isArray
                                 );
                             })}
 
@@ -367,9 +298,7 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
     };
 
     // Check if there are any differences
-    const hasDifferences = diffTree && hasChanges(diffTree);
-
-    if (!diffTree || !hasDifferences) {
+    if (!diffTree.hasChanges) {
         return (
             <div className="p-6 text-center bg-emerald-50 dark:bg-emerald-900/20 rounded-lg border border-emerald-200 dark:border-emerald-500/30">
                 <CheckCircleIcon size={32} className="mx-auto mb-2 text-emerald-500 dark:text-emerald-400" />
@@ -380,15 +309,19 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
         );
     }
 
+    if (!diffTree.children) {
+        return <div className="p-4">{renderNode('$', diffTree, '', 0)}</div>;
+    }
+
     const rootValue = diffTree.rightValue ?? diffTree.leftValue;
     const isRootArray = Array.isArray(rootValue);
 
     return (
         <div className="rounded-lg bg-white dark:bg-slate-800/30 border border-gray-200/50 dark:border-slate-700/50 overflow-hidden">
             {/* Header */}
-            <div className="flex items-center justify-between px-4 py-2 bg-gray-50/50 dark:bg-slate-800/50 border-b border-gray-200/50 dark:border-slate-700/50">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-2 sm:px-4 bg-gray-50/50 dark:bg-slate-800/50 border-b border-gray-200/50 dark:border-slate-700/50">
                 {/* Legend */}
-                <div className="flex items-center gap-4 text-xs">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                     <span className="text-gray-500 dark:text-slate-400">Legend:</span>
                     <span className="flex items-center gap-1">
                         <span className="w-3 h-3 rounded border-l-2 border-emerald-500 bg-emerald-100 dark:bg-emerald-900/30" />
@@ -410,63 +343,38 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
                     )}
                 </div>
 
-                {/* View Mode Toggle + Expand/Collapse buttons */}
-                <div className="flex items-center gap-2">
-                    {/* View Mode Toggle */}
-                    <div className="flex items-center bg-gray-100/50 dark:bg-slate-700/30 rounded-lg p-0.5">
-                        <button
-                            onClick={() => setViewMode('diffs')}
-                            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-all duration-200 ${
-                                viewMode === 'diffs'
-                                    ? 'bg-white dark:bg-slate-600 text-indigo-600 dark:text-indigo-400 shadow-sm'
-                                    : 'text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-300'
-                            }`}
-                            title="Show only differences"
-                        >
-                            <FilterIcon size={12} />
-                            <span>Diffs Only</span>
-                        </button>
-                        <button
-                            onClick={() => setViewMode('full')}
-                            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-all duration-200 ${
-                                viewMode === 'full'
-                                    ? 'bg-white dark:bg-slate-600 text-indigo-600 dark:text-indigo-400 shadow-sm'
-                                    : 'text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-300'
-                            }`}
-                            title="Show full tree with all values"
-                        >
-                            <LayersIcon size={12} />
-                            <span>Full Tree</span>
-                        </button>
-                    </div>
-
-                    {/* Separator */}
-                    <div className="w-px h-5 bg-gray-300/50 dark:bg-slate-600/50" />
-
-                    {/* Expand/Collapse buttons */}
-                    <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Tree view controls">
                     <button
-                        onClick={expandAll}
-                        className="flex items-center gap-1 px-2 py-1 rounded text-xs text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-200 hover:bg-gray-200/50 dark:hover:bg-slate-700/50 transition-colors"
-                        title="Expand all"
+                        type="button"
+                        onClick={() => setViewMode('diffs')}
+                        aria-pressed={viewMode === 'diffs'}
+                        className={viewMode === 'diffs' ? 'tool-primary' : 'tool-secondary'}
+                        title="Show only differences"
                     >
-                        <ExpandIcon size={12} />
-                        <span>Expand</span>
+                        <FilterIcon size={14} />
+                        Diffs Only
                     </button>
                     <button
-                        onClick={collapseAll}
-                        className="flex items-center gap-1 px-2 py-1 rounded text-xs text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-200 hover:bg-gray-200/50 dark:hover:bg-slate-700/50 transition-colors"
-                        title="Collapse all"
+                        type="button"
+                        onClick={() => setViewMode('full')}
+                        aria-pressed={viewMode === 'full'}
+                        className={viewMode === 'full' ? 'tool-primary' : 'tool-secondary'}
+                        title="Show full tree with all values"
                     >
-                        <CollapseIcon size={12} />
-                        <span>Collapse</span>
+                        <LayersIcon size={14} />
+                        Full Tree
                     </button>
-                    </div>
+                    <button type="button" onClick={expandAll} className="tool-secondary" title="Expand all" aria-label="Expand all">
+                        <ExpandIcon size={14} />
+                    </button>
+                    <button type="button" onClick={collapseAll} className="tool-secondary" title="Collapse all" aria-label="Collapse all">
+                        <CollapseIcon size={14} />
+                    </button>
                 </div>
             </div>
 
             {/* Tree content */}
-            <div className="p-4">
+            <div className="overflow-x-auto p-3">
                 {/* Root node */}
                 <div className="relative">
                     <div
@@ -474,6 +382,8 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
                         onClick={() => toggleExpanded('root')}
                     >
                         <button
+                            aria-label={expandedPaths.has('root') ? 'Collapse root' : 'Expand root'}
+                            aria-expanded={expandedPaths.has('root')}
                             className="w-5 h-5 flex items-center justify-center rounded text-gray-400 dark:text-slate-500 hover:text-gray-600 dark:hover:text-slate-300 hover:bg-gray-300/50 dark:hover:bg-slate-600/50 transition-all"
                         >
                             <div className={`transition-transform duration-200 ${expandedPaths.has('root') ? 'rotate-0' : '-rotate-90'}`}>
@@ -511,12 +421,12 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
                             {/* Vertical connector line */}
                             <div className="absolute left-0 top-0 bottom-4 w-px bg-gradient-to-b from-gray-300/50 dark:from-slate-600/50 to-transparent" />
 
-                            {Object.entries(diffTree.children).map(([key, childDiff], index, arr) => {
+                            {Object.entries(diffTree.children).map(([key, childDiff]) => {
                                 // Skip unchanged children (only in diffs mode)
-                                if (viewMode === 'diffs' && childDiff.type === 'unchanged' && !hasChanges(childDiff)) {
+                                if (viewMode === 'diffs' && !childDiff.hasChanges) {
                                     return null;
                                 }
-                                return renderNode(key, childDiff, 'root', 1, isRootArray, index === arr.length - 1);
+                                return renderNode(key, childDiff, 'root', 1, isRootArray);
                             })}
 
                             {/* Closing bracket */}
@@ -531,7 +441,7 @@ const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({ left, right
             </div>
 
             {/* Footer with type colors */}
-            <div className="flex items-center justify-end gap-4 px-4 py-2 bg-gray-50/50 dark:bg-slate-800/50 border-t border-gray-200/50 dark:border-slate-700/50 text-xs text-gray-400 dark:text-slate-500">
+            <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 px-3 py-2 bg-gray-50/50 dark:bg-slate-800/50 border-t border-gray-200/50 dark:border-slate-700/50 text-xs text-gray-400 dark:text-slate-500">
                 <span className="text-green-600 dark:text-green-400">&quot;string&quot;</span>
                 <span className="text-blue-600 dark:text-blue-400">number</span>
                 <span className="text-purple-600 dark:text-purple-400">boolean</span>

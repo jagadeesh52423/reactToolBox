@@ -5,6 +5,8 @@
  * Following Single Responsibility Principle - this file only handles data structures.
  */
 
+import type { ExactNumber } from '../../../lib/exactJson';
+
 // ============================================================================
 // Core JSON Types
 // ============================================================================
@@ -15,6 +17,7 @@
 export type JSONValue =
     | string
     | number
+    | ExactNumber
     | boolean
     | null
     | JSONValue[]

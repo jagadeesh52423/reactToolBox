@@ -8,6 +8,7 @@ interface Flags {
     i: boolean;
     m: boolean;
     s: boolean;
+    u: boolean;
 }
 
 interface RegexInputBarProps {
@@ -33,53 +34,48 @@ export default function RegexInputBar({
     onFlagToggle,
     onPresetSelect,
 }: RegexInputBarProps) {
-    const flagKeys: (keyof Flags)[] = ['g', 'i', 'm', 's'];
-    const flagLabels: Record<keyof Flags, string> = {
-        g: 'Global',
-        i: 'Case Insensitive',
-        m: 'Multiline',
-        s: 'Dot All',
+    const flagKeys: (keyof Flags)[] = ['g', 'i', 'm', 's', 'u'];
+    const flagLabels = {
+        g: { name: 'Global', help: 'Find every match' },
+        i: { name: 'Ignore case', help: 'Match uppercase and lowercase equally' },
+        m: { name: 'Multiline', help: 'Match ^ and $ at line boundaries' },
+        s: { name: 'Dot all', help: 'Let . match line breaks' },
+        u: { name: 'Unicode', help: 'Match whole characters such as emoji and enable \\p{L}' },
     };
 
     return (
-        <div className="px-6 py-3 border-b border-gray-200/50 dark:border-slate-700/50 bg-white/50 dark:bg-slate-800/30">
-            <div className="flex items-center gap-3 flex-wrap">
+        <div className="tool-panel relative">
+            <div className="tool-toolbar rounded-t-[inherit] border-b-0">
                 {/* Regex delimiters and input */}
-                <div className="flex items-center flex-1 min-w-0">
+                <div className="flex min-w-0 flex-[1_1_16rem] items-center">
                     <span className="text-lg font-mono text-gray-400 dark:text-slate-500 mr-1">/</span>
                     <input
                         type="text"
                         value={pattern}
                         onChange={(e) => onPatternChange(e.target.value)}
                         placeholder="Enter regex pattern..."
-                        className={`flex-1 min-w-0 px-3 py-1.5 font-mono text-sm bg-white dark:bg-slate-900 border rounded outline-none transition-colors ${
-                            error
-                                ? 'border-red-300 dark:border-red-600 focus:border-red-500 dark:focus:border-red-400'
-                                : 'border-gray-200 dark:border-slate-700 focus:border-blue-400 dark:focus:border-blue-500'
-                        } text-gray-900 dark:text-slate-100`}
+                        className="tool-field min-h-9 min-w-0 flex-1 font-mono aria-invalid:border-red-500"
                         spellCheck={false}
                         aria-label="Regular expression pattern"
+                        aria-invalid={Boolean(error)}
+                        aria-describedby={error ? "regex-pattern-error" : undefined}
                     />
                     <span className="text-lg font-mono text-gray-400 dark:text-slate-500 ml-1">/</span>
                 </div>
 
                 {/* Flag toggles */}
-                <div className="flex items-center gap-1">
+                <div role="group" aria-label="Regular expression flags" className="flex flex-wrap items-center gap-2">
                     {flagKeys.map((flag) => (
                         <button
                             key={flag}
                             type="button"
                             onClick={() => onFlagToggle(flag)}
-                            className={`w-8 h-8 rounded text-sm font-mono font-bold transition-colors ${
-                                flags[flag]
-                                    ? 'bg-blue-500 text-white shadow-sm'
-                                    : 'bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400 hover:bg-gray-200 dark:hover:bg-slate-700'
-                            }`}
-                            title={`${flagLabels[flag]} (${flag})`}
-                            aria-label={`Toggle ${flagLabels[flag]} flag`}
+                            className={flags[flag] ? 'tool-primary' : 'tool-secondary'}
+                            title={flagLabels[flag].help}
                             aria-pressed={flags[flag]}
                         >
-                            {flag}
+                            <span className="font-mono" aria-hidden="true">{flag}</span>
+                            {flagLabels[flag].name}
                         </button>
                     ))}
                 </div>
@@ -90,8 +86,8 @@ export default function RegexInputBar({
 
             {/* Error message */}
             {error && (
-                <div className="mt-2 px-3 py-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-500/30">
-                    <p className="text-xs text-red-500 dark:text-red-400 font-mono">{error}</p>
+                <div role="status" id="regex-pattern-error" className="border-t border-red-200 bg-red-50 px-3 py-2 dark:border-red-900 dark:bg-red-950">
+                    <p className="break-words font-mono text-sm text-red-800 dark:text-red-200">{error}</p>
                 </div>
             )}
         </div>

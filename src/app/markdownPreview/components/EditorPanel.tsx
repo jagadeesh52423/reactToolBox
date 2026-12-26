@@ -7,8 +7,11 @@ import CodeEditor from '@/components/common/CodeEditor';
 interface EditorPanelProps {
     markdown: string;
     onMarkdownChange: (value: string) => void;
-    onToggleVisibility: () => void;
+    isPreviewVisible: boolean;
+    onTogglePreview: () => void;
+    onHideEditor: () => void;
     onClear: () => void;
+    onLoadExample: () => void;
 }
 
 /**
@@ -20,33 +23,47 @@ interface EditorPanelProps {
 export default function EditorPanel({
     markdown,
     onMarkdownChange,
-    onToggleVisibility,
+    isPreviewVisible,
+    onTogglePreview,
+    onHideEditor,
     onClear,
+    onLoadExample,
 }: EditorPanelProps) {
     return (
-        <div className="bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden flex flex-col h-full">
+        <div className="tool-panel flex min-h-0 min-w-0 flex-col overflow-hidden">
             <PanelHeader title="Markdown Editor">
+                {!markdown && (
+                    <button type="button" onClick={onLoadExample} className="tool-secondary">Load example</button>
+                )}
                 <button
+                    type="button"
                     onClick={onClear}
+                    disabled={!markdown}
                     title="Clear editor"
                     aria-label="Clear editor"
-                    className="px-3 py-1.5 bg-gray-100 dark:bg-slate-700/50 text-gray-600 dark:text-slate-300 rounded text-sm hover:bg-gray-200 dark:hover:bg-slate-700 transition-colors"
+                    className="tool-secondary"
                 >
                     Clear
                 </button>
-                <button
-                    onClick={onToggleVisibility}
-                    title="Hide editor"
-                    aria-label="Hide editor"
-                    className="px-3 py-1.5 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded text-sm hover:bg-blue-200 dark:hover:bg-blue-900/50 transition-colors"
-                >
-                    Hide Editor
+                <button type="button" onClick={onTogglePreview} className="tool-secondary">
+                    {isPreviewVisible ? 'Hide Preview' : 'Show Preview'}
                 </button>
+                {isPreviewVisible && (
+                    <button
+                        type="button"
+                        onClick={onHideEditor}
+                        aria-label="Hide editor"
+                        className="tool-secondary"
+                    >
+                        Hide Editor
+                    </button>
+                )}
             </PanelHeader>
 
-            <div className="flex-1 overflow-hidden min-h-0">
+            <div className={`overflow-hidden lg:h-auto lg:min-h-0 lg:flex-1 ${isPreviewVisible ? "h-56" : "h-[max(22rem,calc(var(--tool-content-height)-7rem))]"}`}>
                 <CodeEditor
                     value={markdown}
+                    ariaLabel="Markdown editor"
                     onChange={onMarkdownChange}
                     placeholder="Enter markdown here..."
                 />

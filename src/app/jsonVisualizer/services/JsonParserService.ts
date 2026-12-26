@@ -19,6 +19,7 @@ import {
     TYPE_STYLES,
     IndentLevel
 } from '../models/JsonModels';
+import { ExactNumber, isContainer, parseExact, stringifyExact } from '../../../lib/exactJson';
 
 export class JsonParserService {
     private static instance: JsonParserService | null = null;
@@ -50,7 +51,7 @@ export class JsonParserService {
         }
 
         try {
-            const data = JSON.parse(jsonString);
+            const data = parseExact(jsonString) as JSONValue;
             return {
                 success: true,
                 data,
@@ -100,7 +101,7 @@ export class JsonParserService {
      * @returns Formatted JSON string
      */
     stringify(value: JSONValue, indent: IndentLevel = 2): string {
-        return JSON.stringify(value, null, indent);
+        return stringifyExact(value, indent);
     }
 
     /**
@@ -125,7 +126,7 @@ export class JsonParserService {
     minify(jsonString: string): string {
         const result = this.parse(jsonString);
         if (result.success && result.data !== null) {
-            return JSON.stringify(result.data);
+            return stringifyExact(result.data);
         }
         return jsonString;
     }
@@ -138,6 +139,7 @@ export class JsonParserService {
     getValueType(value: JSONValue): JsonValueType {
         if (value === null) return JsonValueType.NULL;
         if (Array.isArray(value)) return JsonValueType.ARRAY;
+        if (value instanceof ExactNumber) return JsonValueType.NUMBER;
 
         switch (typeof value) {
             case 'string':
@@ -169,7 +171,7 @@ export class JsonParserService {
      * @returns true if value has children
      */
     hasChildren(value: JSONValue): boolean {
-        if (typeof value !== 'object' || value === null) {
+        if (!isContainer(value)) {
             return false;
         }
         return Object.keys(value).length > 0;
@@ -181,7 +183,7 @@ export class JsonParserService {
      * @returns Number of children, 0 for primitives
      */
     getChildCount(value: JSONValue): number {
-        if (typeof value !== 'object' || value === null) {
+        if (!isContainer(value)) {
             return 0;
         }
         return Object.keys(value).length;
@@ -193,7 +195,7 @@ export class JsonParserService {
      * @returns true if value is primitive
      */
     isPrimitive(value: JSONValue): boolean {
-        return typeof value !== 'object' || value === null;
+        return !isContainer(value);
     }
 
     /**
@@ -202,7 +204,7 @@ export class JsonParserService {
      * @returns A deep copy of the value
      */
     deepClone<T extends JSONValue>(value: T): T {
-        return JSON.parse(JSON.stringify(value));
+        return parseExact(stringifyExact(value)) as T;
     }
 
     /**

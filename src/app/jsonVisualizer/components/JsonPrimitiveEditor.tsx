@@ -1,10 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { JSONValue, JsonValueType, SearchOptions } from '../models/JsonModels';
 import { getJsonParserService } from '../services/JsonParserService';
 import { CheckIcon, XIcon } from '@/components/shared/Icons';
 import HighlightedText from './HighlightedText';
+import { isContainer, parseExact, stringifyExact } from '@/lib/exactJson';
 
 interface JsonPrimitiveEditorProps {
     value: JSONValue;
@@ -22,20 +23,30 @@ export default function JsonPrimitiveEditor({
     const [isEditing, setIsEditing] = useState(false);
     const [editValue, setEditValue] = useState('');
     const [error, setError] = useState('');
+    const editButtonRef = useRef<HTMLButtonElement>(null);
+    const restoreFocus = useRef(false);
+
+    useEffect(() => {
+        if (!isEditing && restoreFocus.current) {
+            editButtonRef.current?.focus();
+            restoreFocus.current = false;
+        }
+    }, [isEditing]);
 
     const parserService = getJsonParserService();
     const typeStyle = parserService.getTypeStyle(value);
 
     const startEditing = () => {
-        if (typeof value === 'object' && value !== null) return;
+        if (isContainer(value)) return;
+        restoreFocus.current = true;
         setIsEditing(true);
-        setEditValue(JSON.stringify(value));
+        setEditValue(stringifyExact(value));
         setError('');
     };
 
     const saveEdit = () => {
         try {
-            const parsedValue = JSON.parse(editValue);
+            const parsedValue = parseExact(editValue) as JSONValue;
             onUpdate(parsedValue);
             setIsEditing(false);
             setError('');
@@ -50,7 +61,11 @@ export default function JsonPrimitiveEditor({
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
+        // Enter and Escape also confirm or cancel an input method's composition.
+        if (e.nativeEvent.isComposing) return;
         if (e.key === 'Enter') {
+            // Focus returns to the value button, which Enter would otherwise click.
+            e.preventDefault();
             saveEdit();
         } else if (e.key === 'Escape') {
             cancelEdit();
@@ -93,6 +108,8 @@ export default function JsonPrimitiveEditor({
                 <div className="flex items-center gap-2">
                     <input
                         type="text"
+                        aria-label="Edit JSON value"
+                        aria-invalid={Boolean(error)}
                         value={editValue}
                         onChange={(e) => setEditValue(e.target.value)}
                         className="px-2 py-1 text-sm rounded-md focus:outline-none focus:ring-1"
@@ -110,6 +127,7 @@ export default function JsonPrimitiveEditor({
                         className="p-1.5 rounded-md transition-colors"
                         style={{ background: 'rgba(5, 150, 105, 0.1)', color: 'var(--jv-success)' }}
                         title="Save (Enter)"
+                        aria-label="Save JSON value"
                     >
                         <CheckIcon size={14} />
                     </button>
@@ -118,12 +136,14 @@ export default function JsonPrimitiveEditor({
                         className="p-1.5 rounded-md transition-colors"
                         style={{ background: 'var(--jv-type-badge-bg)', color: 'var(--jv-text-muted)' }}
                         title="Cancel (Esc)"
+                        aria-label="Cancel edit"
                     >
                         <XIcon size={14} />
                     </button>
                 </div>
                 {error && (
                     <div
+                        role="alert"
                         className="text-xs px-2 py-1 rounded"
                         style={{ color: 'var(--jv-danger)', background: 'rgba(239, 68, 68, 0.1)' }}
                     >
@@ -134,12 +154,14 @@ export default function JsonPrimitiveEditor({
         );
     }
 
-    const displayValue = JSON.stringify(value);
+    const displayValue = stringifyExact(value);
 
     return (
         <div className="flex items-center gap-2">
-            <span
-                className={`text-sm cursor-pointer transition-all duration-150 hover:opacity-80 ${getValueClass()}`}
+            <button
+                ref={editButtonRef}
+                type="button"
+                className={`rounded text-left text-sm hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 ${getValueClass()}`}
                 style={{
                     color: getValueCSSColor(),
                     fontFamily: 'var(--jv-font-mono)',
@@ -151,7 +173,8 @@ export default function JsonPrimitiveEditor({
                     } : {}),
                 }}
                 onClick={startEditing}
-                title="Click to edit"
+                title="Edit value"
+                aria-label={`Edit value ${displayValue}`}
             >
                 {searchOptions.searchText ? (
                     <HighlightedText
@@ -161,7 +184,7 @@ export default function JsonPrimitiveEditor({
                 ) : (
                     displayValue
                 )}
-            </span>
+            </button>
             <span
                 className="px-1.5 py-0.5 text-[10px] font-medium rounded uppercase tracking-wide"
                 style={getBadgeCSSStyle()}

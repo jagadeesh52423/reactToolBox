@@ -35,35 +35,29 @@ const THEME_OPTIONS: ThemeOption[] = [
     { value: 'auto', label: 'Auto', icon: <MonitorIcon /> },
 ];
 
-/**
- * ThemeToggle Component
- *
- * Segmented button control for switching between light, dark, and auto themes.
- * Responsive: hides labels on small screens.
- */
 export function ThemeToggle() {
     const { theme, setTheme } = useTheme();
 
     return (
-        <div className="flex items-center gap-0.5 p-1 bg-gray-100 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+        <div role="group" aria-label="Color theme" className="flex shrink-0 items-center rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
             {THEME_OPTIONS.map(option => (
                 <button
                     key={option.value}
+                    type="button"
                     onClick={() => setTheme(option.value)}
                     className={`
-                        min-h-11 min-w-11 justify-center flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-sm font-medium
-                        transition-all duration-200
+                        flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium transition-colors focus-visible:z-10 focus-visible:outline-offset-[-2px]
                         ${theme === option.value
-                            ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm'
-                            : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+                            ? 'bg-white text-slate-950 shadow-sm dark:bg-slate-700 dark:text-white'
+                            : 'text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
                         }
                     `}
                     aria-label={`${option.label} theme`}
                     aria-pressed={theme === option.value}
                     title={`${option.label} theme`}
                 >
-                    {option.icon}
-                    <span className="hidden sm:inline">{option.label}</span>
+                    <span aria-hidden="true">{option.icon}</span>
+                    <span className="hidden xl:inline">{option.label}</span>
                 </button>
             ))}
         </div>

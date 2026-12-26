@@ -1,5 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
 import { JsonPath, JSONValue, JsonNode, JsonValueType } from '../models/JsonModels';
+import { ExactNumber, isContainer } from '../../../lib/exactJson';
 
 export interface UseTreeNavigationReturn {
   focusedPath: JsonPath | null;
@@ -19,7 +20,7 @@ function buildFlatNodes(
   level: number = 0
 ): JsonNode[] {
   const nodes: JsonNode[] = [];
-  const pathStr = path.join('.');
+  const pathStr = JSON.stringify(path);
   const key = path.length > 0 ? path[path.length - 1] : 'root';
 
   if (Array.isArray(data)) {
@@ -37,7 +38,7 @@ function buildFlatNodes(
         nodes.push(...buildFlatNodes(item, expandedPaths, [...path, String(index)], level + 1));
       });
     }
-  } else if (typeof data === 'object' && data !== null) {
+  } else if (isContainer(data)) {
     const entries = Object.entries(data);
     nodes.push({
       value: data,
@@ -56,7 +57,7 @@ function buildFlatNodes(
   } else {
     let type = JsonValueType.UNKNOWN;
     if (typeof data === 'string') type = JsonValueType.STRING;
-    else if (typeof data === 'number') type = JsonValueType.NUMBER;
+    else if (typeof data === 'number' || data instanceof ExactNumber) type = JsonValueType.NUMBER;
     else if (typeof data === 'boolean') type = JsonValueType.BOOLEAN;
     else if (data === null) type = JsonValueType.NULL;
 
@@ -88,8 +89,8 @@ export function useTreeNavigation(
 
   const focusedIndex = useMemo(() => {
     if (!focusedPath) return -1;
-    const pathStr = focusedPath.join('.');
-    return flatNodes.findIndex(n => n.path.join('.') === pathStr);
+    const pathStr = JSON.stringify(focusedPath);
+    return flatNodes.findIndex(n => JSON.stringify(n.path) === pathStr);
   }, [focusedPath, flatNodes]);
 
   const moveUp = useCallback(() => {
@@ -113,7 +114,7 @@ export function useTreeNavigation(
   const moveLeft = useCallback(() => {
     if (focusedIndex < 0) return;
     const node = flatNodes[focusedIndex];
-    const pathStr = node.path.join('.');
+    const pathStr = JSON.stringify(node.path);
     if (node.hasChildren && expandedPaths.has(pathStr)) {
       onToggleExpand?.(node.path);
     } else if (node.path.length > 0) {
@@ -124,7 +125,7 @@ export function useTreeNavigation(
   const moveRight = useCallback(() => {
     if (focusedIndex < 0) return;
     const node = flatNodes[focusedIndex];
-    const pathStr = node.path.join('.');
+    const pathStr = JSON.stringify(node.path);
     if (node.hasChildren && !expandedPaths.has(pathStr)) {
       onToggleExpand?.(node.path);
     } else if (node.hasChildren && focusedIndex < flatNodes.length - 1) {

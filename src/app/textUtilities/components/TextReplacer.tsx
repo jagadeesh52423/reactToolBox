@@ -1,12 +1,13 @@
 'use client';
 import React, { useState, useCallback, useRef, useMemo } from 'react';
+import CopyButton from '@/components/common/CopyButton';
 import CodeEditor from '@/components/common/CodeEditor';
+import PanelHeader from '@/components/common/PanelHeader';
 import {
-  CopyIcon,
   TrashIcon,
-  CheckIcon,
   SparklesIcon,
 } from '@/components/shared/Icons';
+import { parseTokenFile, serializeTokenFile, type TokenFormat } from '../utils/tokenFile';
 
 // File System Access API types
 interface FilePickerAcceptType {
@@ -39,74 +40,35 @@ address=>123 Main Street
 days=>3-5`;
 
 const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => {
-  const [outputText, setOutputText] = useState('');
+  const [result, setResult] = useState<{ source: string; text: string; count: number } | null>(null);
+  const currentResult = result?.source === inputText ? result : null;
+  const outputText = currentResult?.text ?? '';
+  const matchCount = currentResult?.count ?? 0;
+
+  const updateInput = useCallback((value: string) => {
+    setResult(null);
+    onInputChange(value);
+  }, [onInputChange]);
   const [replacementPairs, setReplacementPairs] = useState<ReplacementPair[]>([]);
   const [tokenFileContent, setTokenFileContent] = useState(DEFAULT_TOKENS);
-  const [copiedOutput, setCopiedOutput] = useState(false);
-  const [copiedInput, setCopiedInput] = useState(false);
   const [caseSensitive, setCaseSensitive] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sourceFileName, setSourceFileName] = useState<string | null>(null);
   const [tokenFileName, setTokenFileName] = useState<string | null>(null);
-  const [matchCount, setMatchCount] = useState(0);
   const [tokenFormat, setTokenFormat] = useState<'keyValue' | 'json' | 'csv'>('keyValue');
 
   const sourceFileRef = useRef<HTMLInputElement>(null);
   const tokenFileRef = useRef<HTMLInputElement>(null);
 
   // Parse token file content into replacement pairs
-  const parseTokens = useCallback((content: string, format: 'keyValue' | 'json' | 'csv'): ReplacementPair[] => {
+  const parseTokens = useCallback((content: string, format: TokenFormat): ReplacementPair[] => {
     const pairs: ReplacementPair[] = [];
     setError(null);
 
     try {
-      if (format === 'json') {
-        const parsed = JSON.parse(content);
-        if (typeof parsed === 'object' && parsed !== null) {
-          Object.entries(parsed).forEach(([key, value], index) => {
-            pairs.push({
-              id: `pair-${index}`,
-              search: key,
-              replace: String(value),
-              isRegex: false,
-              enabled: true,
-            });
-          });
-        }
-      } else if (format === 'csv') {
-        const lines = content.split('\n').filter(line => line.trim());
-        lines.forEach((line, index) => {
-          const [search, ...replaceParts] = line.split(',');
-          if (search) {
-            pairs.push({
-              id: `pair-${index}`,
-              search: search.trim(),
-              replace: replaceParts.join(',').trim(),
-              isRegex: false,
-              enabled: true,
-            });
-          }
-        });
-      } else {
-        // Key-value format: key=>value per line (using => as delimiter to avoid conflicts)
-        const lines = content.split('\n').filter(line => line.trim() && !line.startsWith('#'));
-        lines.forEach((line, index) => {
-          const separatorIndex = line.indexOf('=>');
-          if (separatorIndex !== -1) {
-            const key = line.substring(0, separatorIndex).trim();
-            const value = line.substring(separatorIndex + 2).trim();
-            if (key) {
-              pairs.push({
-                id: `pair-${index}`,
-                search: key,
-                replace: value,
-                isRegex: false,
-                enabled: true,
-              });
-            }
-          }
-        });
-      }
+      parseTokenFile(content, format).forEach((token, index) => {
+        pairs.push({ id: `pair-${index}`, ...token, isRegex: false, enabled: true });
+      });
     } catch (err) {
       setError(`Failed to parse tokens: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
@@ -118,6 +80,7 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
   const loadTokensFromContent = useCallback((content: string) => {
     const pairs = parseTokens(content, tokenFormat);
     setReplacementPairs(pairs);
+    setResult(null);
   }, [parseTokens, tokenFormat]);
 
   // Handle source file upload
@@ -128,7 +91,7 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
     const reader = new FileReader();
     reader.onload = (e) => {
       const content = e.target?.result as string;
-      onInputChange(content);
+      updateInput(content);
       setSourceFileName(file.name);
       setError(null);
     };
@@ -140,7 +103,7 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
     if (sourceFileRef.current) {
       sourceFileRef.current.value = '';
     }
-  }, []);
+  }, [updateInput]);
 
   // Handle token file upload
   const handleTokenFileUpload = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
@@ -165,7 +128,7 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
 
       const pairs = parseTokens(content, detectedFormat);
       setReplacementPairs(pairs);
-      setError(null);
+      setResult(null);
     };
     reader.onerror = () => {
       setError('Failed to read token file');
@@ -179,8 +142,9 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
 
   // Perform replacement (always regex mode)
   const performReplacement = useCallback(() => {
-    let result = inputText;
+    let replacedText = inputText;
     let totalMatches = 0;
+    setResult(null);
     setError(null);
 
     const enabledPairs = replacementPairs.filter(pair => pair.enabled && pair.search);
@@ -197,15 +161,14 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
           return;
         }
 
-        const matches = result.match(searchPattern);
+        const matches = replacedText.match(searchPattern);
         if (matches) {
           totalMatches += matches.length;
         }
-        result = result.replace(searchPattern, pair.replace);
+        replacedText = replacedText.replace(searchPattern, pair.replace);
       }
 
-      setOutputText(result);
-      setMatchCount(totalMatches);
+      setResult({ source: inputText, text: replacedText, count: totalMatches });
     } catch (err) {
       setError(`Replacement failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
@@ -213,6 +176,7 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
 
   // Add manual replacement pair
   const addReplacementPair = useCallback(() => {
+    setResult(null);
     setReplacementPairs(prev => [
       ...prev,
       {
@@ -227,6 +191,7 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
 
   // Update a replacement pair
   const updateReplacementPair = useCallback((id: string, field: keyof ReplacementPair, value: string | boolean) => {
+    setResult(null);
     setReplacementPairs(prev =>
       prev.map(pair =>
         pair.id === id ? { ...pair, [field]: value } : pair
@@ -236,33 +201,19 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
 
   // Remove a replacement pair
   const removeReplacementPair = useCallback((id: string) => {
+    setResult(null);
     setReplacementPairs(prev => prev.filter(pair => pair.id !== id));
   }, []);
 
-  // Copy handlers
-  const handleCopyOutput = useCallback(async () => {
-    await navigator.clipboard.writeText(outputText);
-    setCopiedOutput(true);
-    setTimeout(() => setCopiedOutput(false), 2000);
-  }, [outputText]);
-
-  const handleCopyInput = useCallback(async () => {
-    await navigator.clipboard.writeText(inputText);
-    setCopiedInput(true);
-    setTimeout(() => setCopiedInput(false), 2000);
-  }, [inputText]);
-
   // Clear all
   const handleClear = useCallback(() => {
-    onInputChange('');
-    setOutputText('');
+    updateInput('');
     setReplacementPairs([]);
     setTokenFileContent('');
     setSourceFileName(null);
     setTokenFileName(null);
     setError(null);
-    setMatchCount(0);
-  }, []);
+  }, [updateInput]);
 
   // Download output with Save As dialog
   const handleDownload = useCallback(async () => {
@@ -309,36 +260,12 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
   const handleSaveTokens = useCallback(async () => {
     if (replacementPairs.length === 0) return;
 
-    let content: string;
-    let extension: string;
-    let mimeType: string;
-
-    if (tokenFormat === 'json') {
-      const obj: Record<string, string> = {};
-      replacementPairs.forEach(pair => {
-        if (pair.search) {
-          obj[pair.search] = pair.replace;
-        }
-      });
-      content = JSON.stringify(obj, null, 2);
-      extension = 'json';
-      mimeType = 'application/json';
-    } else if (tokenFormat === 'csv') {
-      content = replacementPairs
-        .filter(pair => pair.search)
-        .map(pair => `${pair.search},${pair.replace}`)
-        .join('\n');
-      extension = 'csv';
-      mimeType = 'text/csv';
-    } else {
-      // Key=>Value format (using => as delimiter to avoid conflicts with = in patterns)
-      content = replacementPairs
-        .filter(pair => pair.search)
-        .map(pair => `${pair.search}=>${pair.replace}`)
-        .join('\n');
-      extension = 'txt';
-      mimeType = 'text/plain';
-    }
+    const content = serializeTokenFile(replacementPairs, tokenFormat);
+    const [extension, mimeType] = {
+      json: ['json', 'application/json'],
+      csv: ['csv', 'text/csv'],
+      keyValue: ['txt', 'text/plain'],
+    }[tokenFormat];
 
     const defaultName = tokenFileName || `tokens.${extension}`;
 
@@ -383,37 +310,25 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
     matchCount,
   }), [inputText, outputText, replacementPairs, matchCount]);
 
-  // Panel header component
-  const PanelHeader = ({ title, actions }: { title: string; actions?: React.ReactNode }) => (
-    <div className="flex items-center justify-between px-4 py-3 bg-gray-50/50 dark:bg-slate-800/50 border-b border-gray-200/50 dark:border-slate-700/50">
-      <div className="flex items-center gap-2">
-        <div className="w-3 h-3 rounded-full bg-red-500/80" />
-        <div className="w-3 h-3 rounded-full bg-yellow-500/80" />
-        <div className="w-3 h-3 rounded-full bg-green-500/80" />
-        <span className="ml-3 text-sm font-medium text-gray-600 dark:text-slate-300">
-          {title}
-        </span>
-      </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
-    </div>
-  );
-
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4">
       {/* Error Display */}
       {error && (
-        <div className="p-4 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200/50 dark:border-red-500/30 text-red-600 dark:text-red-400 text-sm">
+        <div role="status" className="p-3 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200/50 dark:border-red-500/30 text-red-600 dark:text-red-400 text-sm">
           {error}
         </div>
       )}
 
       {/* Top Controls */}
-      <div className="flex flex-wrap items-center gap-4">
+      <div className="tool-panel flex flex-wrap items-center gap-3 p-3">
         <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-slate-300">
           <input
             type="checkbox"
             checked={caseSensitive}
-            onChange={(e) => setCaseSensitive(e.target.checked)}
+            onChange={(e) => {
+              setCaseSensitive(e.target.checked);
+              setResult(null);
+            }}
             className="w-4 h-4 rounded border-gray-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
           />
           <span>Case Sensitive</span>
@@ -421,9 +336,10 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
         <div className="flex items-center gap-2">
           <span className="text-sm text-gray-600 dark:text-slate-300">Token Format:</span>
           <select
+            aria-label="Token format"
             value={tokenFormat}
             onChange={(e) => setTokenFormat(e.target.value as 'keyValue' | 'json' | 'csv')}
-            className="px-3 py-1.5 rounded-lg text-sm bg-gray-100 dark:bg-slate-700 border border-gray-200/50 dark:border-slate-600/50 text-gray-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+            className="tool-field"
           >
             <option value="keyValue">Key=&gt;Value</option>
             <option value="json">JSON</option>
@@ -431,93 +347,79 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
           </select>
         </div>
         <div className="text-xs text-gray-500 dark:text-slate-400 bg-gray-100 dark:bg-slate-800 px-2 py-1 rounded">
-          Regex mode enabled - Use $1, $2 for backreferences
+          Searches use regular expressions. Use $1 or $2 to insert captured groups.
         </div>
       </div>
 
       {/* Main Grid */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Left Column - Input & Tokens */}
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-4">
           {/* Source Text Panel */}
-          <div className="flex flex-col bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden">
-            <PanelHeader
-              title={sourceFileName ? `Source - ${sourceFileName}` : 'Source Text'}
-              actions={
-                <>
-                  <input
-                    ref={sourceFileRef}
-                    type="file"
-                    accept=".txt,.html,.xml,.json,.md,.csv,*"
-                    onChange={handleSourceFileUpload}
-                    className="hidden"
-                  />
-                  <button
-                    onClick={() => sourceFileRef.current?.click()}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-gray-600 dark:text-slate-300 bg-gray-100/50 dark:bg-slate-700/30 hover:bg-gray-200/50 dark:hover:bg-slate-600/30 border border-gray-200/50 dark:border-slate-600/30 transition-all duration-200 text-xs font-medium"
-                  >
-                    <UploadIcon size={14} />
-                    <span>Load File</span>
-                  </button>
-                  <button
-                    onClick={handleCopyInput}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-gray-600 dark:text-slate-300 bg-gray-100/50 dark:bg-slate-700/30 hover:bg-gray-200/50 dark:hover:bg-slate-600/30 border border-gray-200/50 dark:border-slate-600/30 transition-all duration-200 text-xs font-medium"
-                  >
-                    {copiedInput ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-                    <span>{copiedInput ? 'Copied!' : 'Copy'}</span>
-                  </button>
-                  <button
-                    onClick={handleClear}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-red-600 dark:text-red-400 bg-red-50/50 dark:bg-red-900/20 hover:bg-red-100/50 dark:hover:bg-red-900/30 border border-red-200/50 dark:border-red-500/30 transition-all duration-200 text-xs font-medium"
-                  >
-                    <TrashIcon size={14} />
-                    <span>Clear All</span>
-                  </button>
-                </>
-              }
-            />
-            <div className="h-48">
+          <div className="tool-panel flex min-w-0 flex-col overflow-hidden">
+            <PanelHeader title={sourceFileName ? `Source - ${sourceFileName}` : 'Source Text'}>
+              <input
+                ref={sourceFileRef}
+                type="file"
+                accept=".txt,.html,.xml,.json,.md,.csv,*"
+                onChange={handleSourceFileUpload}
+                className="hidden"
+              />
+              <button
+                onClick={() => sourceFileRef.current?.click()}
+                className="tool-secondary"
+              >
+                <UploadIcon size={14} />
+                <span>Load File</span>
+              </button>
+              <CopyButton text={inputText} ariaLabel="Copy source text" />
+              <button
+                onClick={handleClear}
+                className="tool-secondary"
+              >
+                <TrashIcon size={14} />
+                <span>Clear All</span>
+              </button>
+            </PanelHeader>
+            <div className="h-56">
               <CodeEditor
                 value={inputText}
-                onChange={onInputChange}
+                ariaLabel="Source text"
+                onChange={updateInput}
                 placeholder="Enter or paste your source text here, or load from file..."
               />
             </div>
           </div>
 
           {/* Token File Panel */}
-          <div className="flex flex-col bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden">
-            <PanelHeader
-              title={tokenFileName ? `Tokens - ${tokenFileName}` : 'Replacement Tokens'}
-              actions={
-                <>
-                  <input
-                    ref={tokenFileRef}
-                    type="file"
-                    accept=".txt,.json,.csv,*"
-                    onChange={handleTokenFileUpload}
-                    className="hidden"
-                  />
-                  <button
-                    onClick={() => tokenFileRef.current?.click()}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-gray-600 dark:text-slate-300 bg-gray-100/50 dark:bg-slate-700/30 hover:bg-gray-200/50 dark:hover:bg-slate-600/30 border border-gray-200/50 dark:border-slate-600/30 transition-all duration-200 text-xs font-medium"
-                  >
-                    <UploadIcon size={14} />
-                    <span>Load Tokens</span>
-                  </button>
-                  <button
-                    onClick={() => loadTokensFromContent(tokenFileContent)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 bg-emerald-50/50 dark:bg-emerald-900/20 hover:bg-emerald-100/50 dark:hover:bg-emerald-900/30 border border-emerald-200/50 dark:border-emerald-500/30 transition-all duration-200 text-xs font-medium"
-                  >
-                    <SparklesIcon size={14} />
-                    <span>Parse Tokens</span>
-                  </button>
-                </>
-              }
-            />
+          <div className="tool-panel flex min-w-0 flex-col overflow-hidden">
+            <PanelHeader title={tokenFileName ? `Tokens - ${tokenFileName}` : 'Replacement Tokens'}>
+              <input
+                ref={tokenFileRef}
+                type="file"
+                accept=".txt,.json,.csv,*"
+                onChange={handleTokenFileUpload}
+                className="hidden"
+              />
+              <button
+                onClick={() => tokenFileRef.current?.click()}
+                className="tool-secondary"
+              >
+                <UploadIcon size={14} />
+                <span>Load Tokens</span>
+              </button>
+              <button
+                onClick={() => loadTokensFromContent(tokenFileContent)}
+                className="tool-secondary"
+              >
+                <SparklesIcon size={14} />
+                <span>Parse Tokens</span>
+              </button>
+            </PanelHeader>
             <div className="h-32">
               <CodeEditor
                 value={tokenFileContent}
+                ariaLabel="Replacement tokens"
                 onChange={setTokenFileContent}
                 placeholder={`Enter replacement tokens (${tokenFormat === 'keyValue' ? 'key=>value per line' : tokenFormat === 'json' ? '{"key": "value"}' : 'search,replace per line'})...`}
               />
@@ -526,34 +428,29 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
         </div>
 
         {/* Right Column - Pairs & Output */}
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-4">
           {/* Replacement Pairs Panel */}
-          <div className="flex flex-col bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden">
-            <PanelHeader
-              title={`Replacement Pairs (${replacementPairs.length})`}
-              actions={
-                <>
-                  <button
-                    onClick={handleSaveTokens}
-                    disabled={replacementPairs.length === 0}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 bg-emerald-50/50 dark:bg-emerald-900/20 hover:bg-emerald-100/50 dark:hover:bg-emerald-900/30 disabled:opacity-50 disabled:cursor-not-allowed border border-emerald-200/50 dark:border-emerald-500/30 transition-all duration-200 text-xs font-medium"
-                  >
-                    <SaveIcon size={14} />
-                    <span>Save Tokens</span>
-                  </button>
-                  <button
-                    onClick={addReplacementPair}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 bg-indigo-50/50 dark:bg-indigo-900/20 hover:bg-indigo-100/50 dark:hover:bg-indigo-900/30 border border-indigo-200/50 dark:border-indigo-500/30 transition-all duration-200 text-xs font-medium"
-                  >
-                    <PlusIcon size={14} />
-                    <span>Add Pair</span>
-                  </button>
-                </>
-              }
-            />
+          <div className="tool-panel flex min-w-0 flex-col overflow-hidden">
+            <PanelHeader title={`Replacement Pairs (${replacementPairs.length})`}>
+              <button
+                onClick={handleSaveTokens}
+                disabled={replacementPairs.length === 0}
+                className="tool-secondary"
+              >
+                <SaveIcon size={14} />
+                <span>Save Tokens</span>
+              </button>
+              <button
+                onClick={addReplacementPair}
+                className="tool-secondary"
+              >
+                <PlusIcon size={14} />
+                <span>Add Pair</span>
+              </button>
+            </PanelHeader>
             <div className="p-4 max-h-64 overflow-auto">
               {replacementPairs.length === 0 ? (
-                <div className="text-center py-6 text-gray-400 dark:text-slate-500 text-sm">
+                <div className="text-center py-6 text-slate-600 dark:text-slate-400 text-sm">
                   No replacement pairs. Load from token file or add manually.
                 </div>
               ) : (
@@ -570,6 +467,7 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
                       <input
                         type="checkbox"
                         checked={pair.enabled}
+                        aria-label="Enable replacement pair"
                         onChange={(e) => updateReplacementPair(pair.id, 'enabled', e.target.checked)}
                         className="w-4 h-4 rounded border-gray-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
                       />
@@ -578,19 +476,23 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
                         value={pair.search}
                         onChange={(e) => updateReplacementPair(pair.id, 'search', e.target.value)}
                         placeholder="Search"
-                        className="flex-1 px-2 py-1 rounded bg-white dark:bg-slate-900 border border-gray-200/50 dark:border-slate-700/50 text-gray-900 dark:text-slate-100 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-indigo-500/50"
+                        aria-label="Search pattern"
+                        className="tool-field min-w-0 flex-1 font-mono"
                       />
                       <ArrowRightIcon size={14} className="text-gray-400 dark:text-slate-500 flex-shrink-0" />
                       <input
                         type="text"
                         value={pair.replace}
                         onChange={(e) => updateReplacementPair(pair.id, 'replace', e.target.value)}
-                        placeholder="Replace (use $1, $2 for groups)"
-                        className="flex-1 px-2 py-1 rounded bg-white dark:bg-slate-900 border border-gray-200/50 dark:border-slate-700/50 text-gray-900 dark:text-slate-100 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-indigo-500/50"
+                        placeholder="Replacement"
+                        aria-label="Replacement text"
+                        className="tool-field min-w-0 flex-1 font-mono"
                       />
                       <button
                         onClick={() => removeReplacementPair(pair.id)}
-                        className="p-1 rounded text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
+                        type="button"
+                        aria-label="Remove replacement pair"
+                        className="tool-secondary"
                       >
                         <TrashIcon size={14} />
                       </button>
@@ -604,43 +506,38 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
           {/* Replace Button */}
           <button
             onClick={performReplacement}
-            disabled={!inputText || replacementPairs.filter(p => p.enabled).length === 0}
-            className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 disabled:from-gray-400 disabled:to-gray-500 disabled:cursor-not-allowed text-white font-medium shadow-lg hover:shadow-xl transition-all duration-200 flex items-center justify-center gap-2"
+            disabled={!inputText || !replacementPairs.some(pair => pair.enabled && pair.search)}
+            className="tool-primary w-full"
           >
             <ReplaceIcon size={18} />
             <span>Replace All</span>
           </button>
 
           {/* Output Panel */}
-          <div className="flex flex-col bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden">
-            <PanelHeader
-              title={`Output ${matchCount > 0 ? `(${matchCount} replacements)` : ''}`}
-              actions={
-                outputText && (
-                  <>
-                    <button
-                      onClick={handleCopyOutput}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 bg-indigo-50/50 dark:bg-indigo-900/20 hover:bg-indigo-100/50 dark:hover:bg-indigo-900/30 border border-indigo-200/50 dark:border-indigo-500/30 transition-all duration-200 text-xs font-medium"
-                    >
-                      {copiedOutput ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-                      <span>{copiedOutput ? 'Copied!' : 'Copy'}</span>
-                    </button>
-                    <button
-                      onClick={handleDownload}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 bg-emerald-50/50 dark:bg-emerald-900/20 hover:bg-emerald-100/50 dark:hover:bg-emerald-900/30 border border-emerald-200/50 dark:border-emerald-500/30 transition-all duration-200 text-xs font-medium"
-                    >
-                      <DownloadIcon size={14} />
-                      <span>Download</span>
-                    </button>
-                  </>
-                )
-              }
-            />
-            <div className="h-48">
+          <div className="tool-panel flex min-w-0 flex-col overflow-hidden">
+            <PanelHeader title={`Output ${matchCount > 0 ? `(${matchCount} replacements)` : ''}`}>
+              {currentResult && (
+                <>
+                  <button type="button" onClick={() => updateInput(outputText)} className="tool-secondary">
+                    Use as input
+                  </button>
+                  <CopyButton text={outputText} ariaLabel="Copy replaced text" />
+                  <button
+                    onClick={handleDownload}
+                    disabled={!outputText}
+                    className="tool-secondary"
+                  >
+                    <DownloadIcon size={14} />
+                    <span>Download</span>
+                  </button>
+                </>
+              )}
+            </PanelHeader>
+            <div className="h-56">
               <CodeEditor
                 value={outputText}
-                onChange={() => {}}
-                placeholder="Replaced output will appear here..."
+                ariaLabel="Replaced output"
+                placeholder={currentResult ? "The result is empty" : "Replaced output will appear here…"}
                 readOnly
               />
             </div>
@@ -652,11 +549,11 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
       <div className="flex flex-wrap items-center justify-center gap-6 px-4 py-3 rounded-xl bg-gray-50/50 dark:bg-slate-800/30 border border-gray-200/50 dark:border-slate-700/50 text-sm">
         <div className="flex items-center gap-2 text-gray-600 dark:text-slate-400">
           <span className="font-medium">Input:</span>
-          <span>{stats.inputChars.toLocaleString()} chars</span>
+          <span>{stats.inputChars.toLocaleString('en-US')} chars</span>
         </div>
         <div className="flex items-center gap-2 text-gray-600 dark:text-slate-400">
           <span className="font-medium">Output:</span>
-          <span>{stats.outputChars.toLocaleString()} chars</span>
+          <span>{stats.outputChars.toLocaleString('en-US')} chars</span>
         </div>
         <div className="flex items-center gap-2 text-gray-600 dark:text-slate-400">
           <span className="font-medium">Pairs:</span>

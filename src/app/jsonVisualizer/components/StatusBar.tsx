@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react';
 import { JSONValue } from '../models/JsonModels';
+import { isContainer } from '@/lib/exactJson';
 import { DatabaseIcon, LayersIcon, HashIcon, CheckIcon, AlertCircleIcon } from '@/components/shared/Icons';
 
 interface JsonStats {
@@ -39,7 +40,7 @@ export default function StatusBar({ jsonInput, parsedJson, error, canUndo, canRe
         const countNodes = (value: JSONValue, depth: number): void => {
             if (depth > maxDepth) maxDepth = depth;
 
-            if (value === null || typeof value !== 'object') {
+            if (!isContainer(value)) {
                 nodeCount++;
                 return;
             }
@@ -63,14 +64,14 @@ export default function StatusBar({ jsonInput, parsedJson, error, canUndo, canRe
 
     return (
         <div
-            className="flex items-center justify-between px-4 py-2 border-t text-sm"
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 border-t text-sm"
             style={{
                 background: 'var(--jv-bg-secondary)',
                 borderColor: 'var(--jv-border)',
                 fontFamily: 'var(--jv-font-sans)',
             }}
         >
-            <div className="flex items-center gap-6">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:gap-x-6">
                 {/* Size */}
                 <div className="flex items-center gap-2" style={{ color: 'var(--jv-text-muted)' }}>
                     <DatabaseIcon size={14} />
@@ -98,11 +99,7 @@ export default function StatusBar({ jsonInput, parsedJson, error, canUndo, canRe
                         <button
                             onClick={onUndo}
                             disabled={!canUndo}
-                            className="flex items-center gap-1 px-2 py-1 rounded text-xs transition-all disabled:opacity-30"
-                            style={{
-                                color: 'var(--jv-text-secondary)',
-                                fontFamily: 'var(--jv-font-sans)',
-                            }}
+                            className="tool-secondary"
                             title="Undo (⌘Z)"
                         >
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -115,11 +112,7 @@ export default function StatusBar({ jsonInput, parsedJson, error, canUndo, canRe
                         <button
                             onClick={onRedo}
                             disabled={!canRedo}
-                            className="flex items-center gap-1 px-2 py-1 rounded text-xs transition-all disabled:opacity-30"
-                            style={{
-                                color: 'var(--jv-text-secondary)',
-                                fontFamily: 'var(--jv-font-sans)',
-                            }}
+                            className="tool-secondary"
                             title="Redo (⌘⇧Z)"
                         >
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

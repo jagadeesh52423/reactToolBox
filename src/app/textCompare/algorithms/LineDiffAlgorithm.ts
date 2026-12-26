@@ -1,147 +1,242 @@
-import { ITextDiffAlgorithm } from './ITextDiffAlgorithm';
-import { DiffResult, DiffLine, DiffType, DiffOptions } from '../models/DiffModels';
+import { findTokenMatches } from '../../../lib/tokenDiff';
+import type { TokenMatch } from '../../../lib/tokenDiff';
+import type { ITextDiffAlgorithm } from './ITextDiffAlgorithm';
+import { DiffType } from '../models/DiffModels';
+import type { DiffResult, DiffOptions } from '../models/DiffModels';
+import { normalizeComparisonText } from './comparisonText';
 
-/**
- * Line-by-line diff algorithm with look-ahead optimization
- * Implements the Strategy pattern for text comparison
- */
+const MAX_LINE_PAIRING_CELLS = 4_096;
+const MAX_LINE_PAIRING_CHARACTERS = 120;
+const LINE_SIMILARITY_WEIGHT = 4;
+
 export class LineDiffAlgorithm implements ITextDiffAlgorithm {
   public getName(): string {
     return 'Line-by-Line Diff';
   }
 
   public getDescription(): string {
-    return 'Compares text line by line with smart look-ahead for insertions and deletions';
+    return 'Aligns matching lines to identify insertions, deletions, and modifications';
   }
 
   public computeDiff(leftText: string, rightText: string, options?: DiffOptions): DiffResult {
-    const leftLines = this.preprocessLines(leftText, options);
-    const rightLines = this.preprocessLines(rightText, options);
+    const left = leftText === '' ? [] : leftText.split(/\r\n?|\n/);
+    const right = rightText === '' ? [] : rightText.split(/\r\n?|\n/);
+    const normalize = (line: string) => normalizeComparisonText(line, options);
+    const leftKeys = left.map(normalize);
+    const rightKeys = right.map(normalize);
+    const matches = findTokenMatches(leftKeys, rightKeys, (start, leftEnd, rightEnd) =>
+      findLineAnchors(leftKeys, rightKeys, start, leftEnd, rightEnd),
+    );
+    const result: DiffResult = { left: [], right: [] };
+    let leftIndex = 0;
+    let rightIndex = 0;
 
-    const result: DiffResult = {
-      left: [],
-      right: [],
+    const addRemovedRows = (leftEnd: number) => {
+      while (leftIndex < leftEnd) {
+        result.left.push({ text: left[leftIndex], type: DiffType.REMOVED, lineNumber: ++leftIndex });
+        result.right.push({ text: '', type: DiffType.PLACEHOLDER, lineNumber: 0 });
+      }
+    };
+    const addAddedRows = (rightEnd: number) => {
+      while (rightIndex < rightEnd) {
+        result.left.push({ text: '', type: DiffType.PLACEHOLDER, lineNumber: 0 });
+        result.right.push({ text: right[rightIndex], type: DiffType.ADDED, lineNumber: ++rightIndex });
+      }
+    };
+    const addPairedRow = () => {
+      // The bounded fallback can leave matching lines between anchors.
+      const type = leftKeys[leftIndex] === rightKeys[rightIndex] ? DiffType.UNCHANGED : DiffType.CHANGED;
+      result.left.push({ text: left[leftIndex], type, lineNumber: ++leftIndex });
+      result.right.push({ text: right[rightIndex], type, lineNumber: ++rightIndex });
     };
 
-    let i = 0;
-    let j = 0;
-
-    while (i < leftLines.length || j < rightLines.length) {
-      if (i < leftLines.length && j < rightLines.length) {
-        if (this.linesEqual(leftLines[i], rightLines[j], options)) {
-          // Lines are identical
-          result.left.push(this.createDiffLine(leftLines[i], DiffType.UNCHANGED, i + 1));
-          result.right.push(this.createDiffLine(rightLines[j], DiffType.UNCHANGED, j + 1));
-          i++;
-          j++;
-        } else {
-          // Lines are different - use look-ahead to detect insertions/deletions
-          const isRemoval = this.detectRemoval(leftLines, rightLines, i, j);
-          const isAddition = this.detectAddition(leftLines, rightLines, i, j);
-
-          if (isRemoval) {
-            // Left line was removed
-            result.left.push(this.createDiffLine(leftLines[i], DiffType.REMOVED, i + 1));
-            result.right.push(this.createDiffLine('', DiffType.PLACEHOLDER, 0));
-            i++;
-          } else if (isAddition) {
-            // Right line was added
-            result.left.push(this.createDiffLine('', DiffType.PLACEHOLDER, 0));
-            result.right.push(this.createDiffLine(rightLines[j], DiffType.ADDED, j + 1));
-            j++;
-          } else {
-            // Lines are modified
-            result.left.push(this.createDiffLine(leftLines[i], DiffType.CHANGED, i + 1));
-            result.right.push(this.createDiffLine(rightLines[j], DiffType.CHANGED, j + 1));
-            i++;
-            j++;
-          }
+    const addChangedRows = (leftEnd: number, rightEnd: number) => {
+      const pairs = findChangedLinePairs(leftKeys, rightKeys, leftIndex, rightIndex, leftEnd, rightEnd);
+      if (pairs) {
+        for (const pair of pairs) {
+          addRemovedRows(pair.leftIndex);
+          addAddedRows(pair.rightIndex);
+          addPairedRow();
         }
-      } else if (i < leftLines.length) {
-        // Only left has remaining lines (all removed)
-        result.left.push(this.createDiffLine(leftLines[i], DiffType.REMOVED, i + 1));
-        result.right.push(this.createDiffLine('', DiffType.PLACEHOLDER, 0));
-        i++;
       } else {
-        // Only right has remaining lines (all added)
-        result.left.push(this.createDiffLine('', DiffType.PLACEHOLDER, 0));
-        result.right.push(this.createDiffLine(rightLines[j], DiffType.ADDED, j + 1));
-        j++;
+        while (leftIndex < leftEnd && rightIndex < rightEnd) addPairedRow();
+      }
+      addRemovedRows(leftEnd);
+      addAddedRows(rightEnd);
+    };
+
+    for (const match of matches) {
+      addChangedRows(match.leftStart, match.rightStart);
+      for (let offset = 0; offset < match.length; offset++) {
+        result.left.push({ text: left[leftIndex], type: DiffType.UNCHANGED, lineNumber: ++leftIndex });
+        result.right.push({ text: right[rightIndex], type: DiffType.UNCHANGED, lineNumber: ++rightIndex });
       }
     }
-
+    addChangedRows(left.length, right.length);
     return result;
   }
+}
 
-  /**
-   * Preprocesses lines based on options
-   */
-  private preprocessLines(text: string, options?: DiffOptions): string[] {
-    const lines = text.split('\n');
+interface LinePair {
+  leftIndex: number;
+  rightIndex: number;
+}
 
-    return lines.map((line) => {
-      let processed = line;
+function findChangedLinePairs(
+  left: string[],
+  right: string[],
+  leftStart: number,
+  rightStart: number,
+  leftEnd: number,
+  rightEnd: number,
+): LinePair[] | undefined {
+  const leftLength = leftEnd - leftStart;
+  const rightLength = rightEnd - rightStart;
+  const stride = rightLength + 1;
+  const cellCount = (leftLength + 1) * stride;
+  if (leftLength === 0 || rightLength === 0 || (leftLength === 1 && rightLength === 1) || cellCount > MAX_LINE_PAIRING_CELLS) return;
 
-      if (options?.ignoreWhitespace) {
-        processed = processed.trim();
-      }
-
-      if (options?.ignoreCase) {
-        processed = processed.toLowerCase();
-      }
-
-      return processed;
-    });
+  const leftBigrams = left.slice(leftStart, leftEnd).map(getLineBigrams);
+  const rightBigrams = right.slice(rightStart, rightEnd).map(getLineBigrams);
+  const scores = new Uint16Array(cellCount);
+  const paired = new Uint8Array(cellCount);
+  for (let i = leftLength - 1; i >= 0; i--) {
+    for (let j = rightLength - 1; j >= 0; j--) {
+      const cell = i * stride + j;
+      const pairedScore = scores[cell + stride + 1] + getLinePairScore(leftBigrams[i], rightBigrams[j]);
+      const skippedScore = Math.max(scores[cell + stride], scores[cell + 1]);
+      scores[cell] = Math.max(pairedScore, skippedScore);
+      paired[cell] = Number(pairedScore >= skippedScore);
+    }
   }
 
-  /**
-   * Checks if two lines are equal based on options
-   */
-  private linesEqual(line1: string, line2: string, options?: DiffOptions): boolean {
-    let l1 = line1;
-    let l2 = line2;
+  const pairs: LinePair[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < leftLength && j < rightLength) {
+    const cell = i * stride + j;
+    if (paired[cell]) {
+      pairs.push({ leftIndex: leftStart + i, rightIndex: rightStart + j });
+      i++;
+      j++;
+    } else if (scores[cell + stride] >= scores[cell + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return pairs;
+}
 
-    if (options?.ignoreWhitespace) {
-      l1 = l1.trim();
-      l2 = l2.trim();
+function getLineBigrams(line: string): Set<string> {
+  const sample = line.trim().slice(0, MAX_LINE_PAIRING_CHARACTERS);
+  const bigrams = new Set<string>();
+  for (let index = 1; index < sample.length; index++) {
+    bigrams.add(sample.slice(index - 1, index + 1));
+  }
+  return bigrams;
+}
+
+function getLinePairScore(left: Set<string>, right: Set<string>): number {
+  const total = left.size + right.size;
+  if (total === 0) return 1;
+  let shared = 0;
+  for (const bigram of left) {
+    if (right.has(bigram)) shared++;
+  }
+  const similarity = (2 * shared) / total;
+  // Keep positional pairing when there is no stronger evidence for an offset.
+  return 1 + Math.round(similarity * LINE_SIMILARITY_WEIGHT);
+}
+
+function indexUniqueLines(lines: string[], start: number, end: number): Map<string, number> {
+  const indexes = new Map<string, number>();
+  for (let index = start; index < end; index++) {
+    const line = lines[index];
+    indexes.set(line, indexes.has(line) ? -1 : index);
+  }
+  return indexes;
+}
+
+interface LineAnchor {
+  match: TokenMatch;
+  previous?: LineAnchor;
+}
+
+function trimAbsentLineKeys(lines: string[], start: number, end: number, otherIndexes: Map<string, number>) {
+  while (start < end && !otherIndexes.has(lines[start])) start++;
+  while (end > start && !otherIndexes.has(lines[end - 1])) end--;
+  return { start, end };
+}
+
+function findLineAnchors(
+  left: string[],
+  right: string[],
+  start: number,
+  leftEnd: number,
+  rightEnd: number,
+): TokenMatch[] {
+  const leftIndexes = indexUniqueLines(left, start, leftEnd);
+  const rightIndexes = indexUniqueLines(right, start, rightEnd);
+  const tails: LineAnchor[] = [];
+
+  // The lowest right-side endpoint at each length leaves the most room for the next anchor.
+  for (const [line, leftStart] of leftIndexes) {
+    const rightStart = rightIndexes.get(line) ?? -1;
+    if (leftStart === -1 || rightStart === -1) continue;
+    let low = 0;
+    let high = tails.length;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (tails[middle].match.rightStart < rightStart) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    tails[low] = { match: { leftStart, rightStart, length: 1 }, previous: tails[low - 1] };
+  }
+
+  const matches: TokenMatch[] = [];
+  for (let anchor: LineAnchor | undefined = tails[tails.length - 1]; anchor; anchor = anchor.previous) {
+    matches.push(anchor.match);
+  }
+  matches.reverse();
+
+  const leftRange = trimAbsentLineKeys(left, start, leftEnd, rightIndexes);
+  const rightRange = trimAbsentLineKeys(right, start, rightEnd, leftIndexes);
+  let leftCursor = leftRange.start;
+  let rightCursor = rightRange.start;
+  const expanded: TokenMatch[] = [];
+  for (let index = 0; index <= matches.length; index++) {
+    const anchor = matches[index];
+    const leftLimit = anchor?.leftStart ?? leftRange.end;
+    const rightLimit = anchor?.rightStart ?? rightRange.end;
+    let leftStart = leftLimit;
+    let rightStart = rightLimit;
+    while (leftStart > leftCursor && rightStart > rightCursor && left[leftStart - 1] === right[rightStart - 1]) {
+      leftStart--;
+      rightStart--;
+    }
+    while (leftCursor < leftStart && rightCursor < rightStart) {
+      if (left[leftCursor] !== right[rightCursor]) {
+        leftCursor++;
+        rightCursor++;
+        continue;
+      }
+      const match = { leftStart: leftCursor, rightStart: rightCursor, length: 0 };
+      do {
+        match.length++;
+        leftCursor++;
+        rightCursor++;
+      } while (leftCursor < leftStart && rightCursor < rightStart && left[leftCursor] === right[rightCursor]);
+      expanded.push(match);
     }
 
-    if (options?.ignoreCase) {
-      l1 = l1.toLowerCase();
-      l2 = l2.toLowerCase();
-    }
-
-    return l1 === l2;
+    const length = leftLimit - leftStart + (anchor ? 1 : 0);
+    if (length > 0) expanded.push({ leftStart, rightStart, length });
+    leftCursor = leftLimit + 1;
+    rightCursor = rightLimit + 1;
   }
-
-  /**
-   * Detects if the current left line was removed (look-ahead check)
-   */
-  private detectRemoval(
-    leftLines: string[],
-    rightLines: string[],
-    i: number,
-    j: number
-  ): boolean {
-    return i + 1 < leftLines.length && leftLines[i + 1] === rightLines[j];
-  }
-
-  /**
-   * Detects if the current right line was added (look-ahead check)
-   */
-  private detectAddition(
-    leftLines: string[],
-    rightLines: string[],
-    i: number,
-    j: number
-  ): boolean {
-    return j + 1 < rightLines.length && leftLines[i] === rightLines[j + 1];
-  }
-
-  /**
-   * Creates a DiffLine object
-   */
-  private createDiffLine(text: string, type: DiffType, lineNumber: number): DiffLine {
-    return { text, type, lineNumber };
-  }
+  return expanded;
 }

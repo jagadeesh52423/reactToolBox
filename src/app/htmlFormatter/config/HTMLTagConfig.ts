@@ -11,6 +11,25 @@ export class HTMLTagConfig {
   private inlineTags: Set<string>;
   private blockTags: Set<string>;
 
+  // Elements a browser lays out as blocks: whitespace next to their tags is not rendered.
+  private static readonly BLOCK_BOUNDARY_TAGS = new Set([
+    'address', 'article', 'aside', 'blockquote', 'caption', 'center', 'col', 'colgroup',
+    'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure',
+    'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'legend', 'li', 'main', 'menu', 'nav', 'ol', 'optgroup', 'option', 'p', 'pre',
+    'section', 'summary', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'ul',
+  ]);
+
+  // Tags that render nothing, so they do not separate the text around them. A browser ignores
+  // html, head and body tags in the middle of content.
+  private static readonly INVISIBLE_TAGS = new Set([
+    'base', 'body', 'head', 'html', 'link', 'meta', 'script', 'style', 'title',
+  ]);
+
+  // Ignored by a browser outside a table
+  private static readonly TABLE_PART_TAGS = new Set([
+    'caption', 'col', 'colgroup', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr',
+  ]);
+
   private constructor() {
     // Self-closing tags (void elements)
     this.selfClosingTags = new Set([
@@ -57,6 +76,18 @@ export class HTMLTagConfig {
 
   public isBlock(tagName: string): boolean {
     return this.blockTags.has(tagName.toLowerCase());
+  }
+
+  public isBlockBoundary(tagName: string): boolean {
+    return HTMLTagConfig.BLOCK_BOUNDARY_TAGS.has(tagName.toLowerCase());
+  }
+
+  public isInvisible(tagName: string): boolean {
+    return HTMLTagConfig.INVISIBLE_TAGS.has(tagName.toLowerCase());
+  }
+
+  public isTablePart(tagName: string): boolean {
+    return HTMLTagConfig.TABLE_PART_TAGS.has(tagName.toLowerCase());
   }
 
   public getDisplayType(tagName: string): TagDisplayType {

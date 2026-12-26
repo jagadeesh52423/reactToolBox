@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
+import { tableTool } from '@/lib/tools';
 import TextTableTool from './components/TextTableTool';
 
 export const metadata: Metadata = {
-  title: 'Text Table Editor',
-  description: 'Parse box-drawing, ASCII, or Markdown text tables, edit rows and columns in a grid, and copy the regenerated table.',
+  title: tableTool.name,
+  description: tableTool.description,
+  alternates: { canonical: tableTool.path },
 };
 
 export default function TextTablePage() {

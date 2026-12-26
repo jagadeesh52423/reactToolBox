@@ -1,3 +1,4 @@
+import createDOMPurify from 'dompurify';
 import { marked } from 'marked';
 
 /**
@@ -13,15 +14,8 @@ marked.setOptions({
     breaks: true,
 });
 
-/**
- * Strip script tags from HTML as a basic sanitization precaution.
- */
-function stripScriptTags(html: string): string {
-    return html.replace(
-        /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi,
-        ''
-    );
-}
+// Never return raw HTML during server rendering.
+let purifier: ReturnType<typeof createDOMPurify>;
 
 /**
  * Parse markdown string into sanitized HTML.
@@ -29,7 +23,13 @@ function stripScriptTags(html: string): string {
 export function parseMarkdown(markdown: string): string {
     try {
         const rawHtml = marked.parse(markdown) as string;
-        return stripScriptTags(rawHtml);
+        if (typeof window === 'undefined') return '';
+        purifier ??= createDOMPurify(window);
+        return purifier.sanitize(rawHtml, {
+            USE_PROFILES: { html: true },
+            FORBID_TAGS: ['style', 'form'],
+            FORBID_ATTR: ['style'],
+        });
     } catch {
         return '<p class="text-red-500">Error parsing markdown.</p>';
     }

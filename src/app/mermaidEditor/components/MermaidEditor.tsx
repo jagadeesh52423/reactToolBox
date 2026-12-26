@@ -1,29 +1,67 @@
 'use client';
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useId } from 'react';
+import { flushSync } from 'react-dom';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import type MermaidAPI from 'mermaid';
 
 let mermaidInstance: typeof MermaidAPI | null = null;
+let standardRenderQueue: Promise<unknown> = Promise.resolve();
+let diagramId = 0;
+const PREVIEW_DELAY = 350;
+const STYLE_DELAY = 80;
+const STEPS = ['Code', 'Style'] as const;
+const isGradient = (theme?: CustomTheme) => theme?.category === 'gradient';
+// The theme each side of the Normal/Gradient toggle shows before one has been picked there.
+const sideTheme = (gradient: boolean, lastId: string) => {
+  const last = getThemeById(lastId);
+  return last && isGradient(last) === gradient ? last : getThemeById(gradient ? 'gradient-ocean-breeze' : 'built-in-default')!;
+};
 const getMermaid = async () => {
   if (!mermaidInstance) {
-    const mod = await import('mermaid');
+    const mod = await import('mermaid').catch(() => { throw new Error(LOAD_FAILED); });
     mermaidInstance = mod.default;
+    // Mermaid's block and ELK renderers stringify <html> for a log line, and React keeps a loop on it.
+    Object.defineProperty(document.documentElement, 'toJSON', { value: () => ({}), configurable: true });
   }
   return mermaidInstance;
 };
-import SampleDiagrams from '../components/SampleDiagrams';
-import NodeStylePanel from './NodeStylePanel';
-import EdgeStylePanel from './EdgeStylePanel';
-import PanelHeader from '@/components/common/PanelHeader';
-import ToggleVisibilityButton from '@/components/common/ToggleVisibilityButton';
-import Editor, { type BeforeMount, type OnMount } from '@monaco-editor/react';
-import type { editor } from 'monaco-editor';
+// Mermaid's parser state is global, so parsing shares the render queue.
+const parseFlow = (source: string): Promise<FlowGraph | null> => {
+  const parsed = standardRenderQueue.then(async () => {
+    const mermaid = await getMermaid();
+    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', logLevel: 'fatal' });
+    return readFlowGraph(mermaid, source);
+  });
+  standardRenderQueue = parsed.catch(() => undefined);
+  return parsed;
+};
+import { labelFallback } from '../utils/labelFallback';
+import { exportDiagram, exportName, type ExportAction } from '../utils/diagramExport';
+import { colorArrowheads } from '../utils/arrowheads';
+import { describeError, LOAD_FAILED, MAX_CODE_LENGTH, type CodeError } from '../utils/codeError';
+import { emptyHistory, record, redo, undo } from '../utils/history';
+import { removeStyles, sameDiagram, setStyle } from '../utils/styleCode';
+import { svgSize } from '../utils/zoom';
+import { chooseDocumentLayout, type Layout } from '../utils/documentLayout';
+import { documentProfile } from '../utils/documentProfile';
+import LoadCode from './LoadCode';
+import SampleDiagrams, { SAMPLE_DIAGRAMS } from './SampleDiagrams';
+import DiagramCanvas from './DiagramCanvas';
+import ExportMenu from './ExportMenu';
+import StylePanel from './StylePanel';
+import StepTabs from '@/components/common/StepTabs';
+import ResilientMonacoEditor from '@/components/common/ResilientMonacoEditor';
+import ToastNotification from '@/components/common/ToastNotification';
+import { EyeOffIcon } from '@/components/shared/Icons';
+import { useToast } from '@/hooks/useToast';
+import type { BeforeMount, OnMount } from '@monaco-editor/react';
 import ThemeSelector from './ThemeSelector';
 import { CUSTOM_THEMES, type CustomTheme, getThemeById } from '../themes';
 import type { GradientDef } from '../themes';
-import { parseFlowchart } from '../utils/flowchartParser';
-import { renderFlowchartSVG, type NodeOverride, type EdgeOverride } from '../utils/flowchartRenderer';
-import { flowchartThemes, getFlowchartThemeById } from '../utils/flowchartThemes';
+import { clearLeakedNode, readFlowGraph, type FlowEdge, type FlowGraph } from '../utils/flowGraph';
+import { relabelEdge } from '../utils/edgeLabel';
+import { edgeElements, styleElkEdges } from '../utils/edgeElements';
+import { clearMarks, currentValue, diagramItems, itemAt, markSelection, nodeIdFromDomId, select, type DiagramItems, type Item, type Property, type Selection } from '../utils/selection';
 
 // Monaco: register Mermaid language and themes before editor mounts
 let mermaidLanguageRegistered = false;
@@ -170,27 +208,26 @@ const injectLinearGradient = (
 };
 
 // Apply per-edge gradient colors via SVG injection (post-render)
-const applyEdgeGradients = (svgElement: SVGSVGElement, edgeGradients: EdgeGradientDef[]) => {
+const applyEdgeGradients = (svgElement: SVGSVGElement, edgeGradients: EdgeGradientDef[], edges: FlowEdge[]) => {
   if (edgeGradients.length === 0) return;
 
-  const edgePaths = svgElement.querySelectorAll('.edgePath path');
-  const edgeLabels = svgElement.querySelectorAll('.edgeLabel');
+  const elements = edgeElements(svgElement, edges);
 
   edgeGradients.forEach(({ edgeIndex, property, stops }) => {
     if (stops.length < 2) return;
 
     if ((property || 'stroke') === 'stroke') {
-      const edgePath = edgePaths[edgeIndex] as SVGPathElement | undefined;
+      const edgePath = elements[edgeIndex]?.path;
       if (!edgePath) return;
       const gradUrl = injectLinearGradient(svgElement, `edgeGrad-${edgeIndex}`, stops, edgePath);
-      edgePath.setAttribute('stroke', gradUrl);
+      edgePath.style.stroke = gradUrl;
     } else if (property === 'color') {
       // Apply gradient to edge label text
-      const labelGroup = edgeLabels[edgeIndex] as SVGGraphicsElement | undefined;
+      const labelGroup = elements[edgeIndex]?.label;
       if (!labelGroup) return;
       const textEls = labelGroup.querySelectorAll('span, text, foreignObject *');
       if (textEls.length === 0) return;
-      const gradUrl = injectLinearGradient(svgElement, `edgeTextGrad-${edgeIndex}`, stops, labelGroup);
+      injectLinearGradient(svgElement, `edgeTextGrad-${edgeIndex}`, stops, labelGroup);
       // For foreignObject HTML labels, use CSS background-clip approach
       textEls.forEach(el => {
         const htmlEl = el as HTMLElement;
@@ -213,22 +250,18 @@ const applyNodeGradients = (svgElement: SVGSVGElement, nodeGradients: NodeGradie
   // Find all node groups — Mermaid gives nodes IDs like "flowchart-A-0"
   const nodeGroups = svgElement.querySelectorAll('.node');
 
-  nodeGradients.forEach(({ nodeId, property, stops }) => {
+  nodeGradients.forEach(({ nodeId, property, stops }, n) => {
     if (stops.length < 2) return;
 
-    // Find the node group containing this nodeId
-    const groupsArr = Array.from(nodeGroups);
-    const group = groupsArr.find(g => {
-      const id = g.getAttribute('id') || '';
-      return id.includes(`-${nodeId}-`) || id.endsWith(`-${nodeId}`);
-    });
+    const group = Array.from(nodeGroups).find(g => nodeIdFromDomId(g.getAttribute('id') || '') === nodeId);
     if (!group) return;
 
     if (property === 'fill' || property === 'stroke') {
       const shape = group.querySelector('rect, circle, ellipse, polygon, path') as SVGGraphicsElement | null;
       if (!shape) return;
-      const gradUrl = injectLinearGradient(svgElement, `nodeGrad-${nodeId}-${property}`, stops, shape);
-      shape.setAttribute(property, gradUrl);
+      const gradUrl = injectLinearGradient(svgElement, `nodeGrad-${n}-${property}`, stops, shape);
+      // Mermaid writes classDef colours as !important.
+      shape.style.setProperty(property, gradUrl, 'important');
     } else if (property === 'color') {
       const foreignObj = group.querySelector('foreignObject');
       if (foreignObj) {
@@ -246,8 +279,8 @@ const applyNodeGradients = (svgElement: SVGSVGElement, nodeGradients: NodeGradie
       } else {
         const textEl = group.querySelector('text') as SVGGraphicsElement | null;
         if (textEl) {
-          const gradUrl = injectLinearGradient(svgElement, `nodeGrad-${nodeId}-text`, stops, textEl);
-          textEl.setAttribute('fill', gradUrl);
+          const gradUrl = injectLinearGradient(svgElement, `nodeGrad-${n}-text`, stops, textEl);
+          textEl.style.fill = gradUrl;
         }
       }
     }
@@ -320,47 +353,79 @@ const applyThemeGradients = (svgElement: SVGSVGElement, gradients: GradientDef[]
         selector = '.cluster rect';
         break;
       case 'edgePath':
-        selector = '.edgePath path';
+        selector = '.edgePaths path';
         break;
     }
 
     if (selector) {
-      const elements = svgElement.querySelectorAll(selector);
+      const elements = svgElement.querySelectorAll<SVGElement>(selector);
       elements.forEach(el => {
-        // CRITICAL: Check if element has inline style with fill property (user-defined from NodeStylePanel)
+        // CRITICAL: Check if element has inline style with fill property (user-defined from the style panel)
         // If it does, skip applying gradient to preserve user's custom colors
         const inlineStyle = el.getAttribute('style');
         const hasFillStyle = inlineStyle && inlineStyle.includes('fill:');
 
         if (!hasFillStyle) {
-          el.setAttribute('fill', `url(#${gradients[0].id})`);
+          // A style, because Mermaid's stylesheet overrides the fill attribute.
+          el.style.fill = `url(#${gradients[0].id})`;
         }
       });
     }
   });
 };
 
+const SEGMENT = 'tool-secondary';
+const SEGMENT_ON = 'tool-secondary border-blue-200 !bg-blue-50 !text-blue-800 dark:border-blue-800 dark:!bg-blue-950 dark:!text-blue-200';
+
+const STATUS = 'flex min-h-8 shrink-0 flex-wrap items-center gap-x-3 border-t border-slate-200 px-3 py-1.5 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300';
+
+/** What Undo brings back. */
+interface Snapshot {
+  code: string;
+  nodeGradients: NodeGradientDef[];
+  edgeGradients: EdgeGradientDef[];
+}
+
 const MermaidEditor: React.FC = () => {
   const [code, setCode] = useLocalStorage<string>('reactToolBox_mermaidEditor_code', DEFAULT_DIAGRAM);
   const [selectedThemeId, setSelectedThemeId] = useLocalStorage<string>('reactToolBox_mermaidEditor_themeId', 'built-in-default');
-  const [error, setError] = useState<string>('');
-  const [isRendering, setIsRendering] = useState(false);
-  const [svgContent, setSvgContent] = useState<string>('');
-  const [renderTrigger, setRenderTrigger] = useState(0);
-  const [diagramBgColor, setDiagramBgColor] = useState('#ffffff');
+  const [diagramBgColor, setDiagramBgColor] = useLocalStorage('reactToolBox_mermaidEditor_background', '#ffffff');
+  const [autoLayout, setAutoLayout] = useState(true);
+
+  const [exporting, setExporting] = useState(false);
+  // Another diagram opens in the opening view again.
+  const [viewKey, setViewKey] = useState(0);
+  const [moreOpen, setMoreOpen] = useState(false);
+  // A phone shows the code or the preview, one at a time.
+  const [phonePane, setPhonePane] = useState<'edit' | 'preview'>('edit');
+  const [monaco, setMonaco] = useState<{ editor: Parameters<OnMount>[0]; api: Parameters<OnMount>[1] } | null>(null);
+  const editorPanelRef = useRef<HTMLDivElement>(null);
+  const [history, setHistory] = useState(emptyHistory<Snapshot>);
+  const { toast, showToast, clearToast } = useToast();
+  const [toastUndoes, setToastUndoes] = useState(false);
   const [isEditorVisible, setIsEditorVisible] = useState(true);
-  const [activeStyleTab, setActiveStyleTab] = useState<'nodes' | 'edges'>('nodes');
+  const [step, setStep] = useState<typeof STEPS[number]>('Code');
+  const [styleList, setStyleList] = useState<Item['type']>('node');
+  const [selection, setSelection] = useState<Selection>({ type: 'node', ids: [] });
+  const [values, setValues] = useState<Partial<Record<Property, string>>>({});
+  const itemsRef = useRef<DiagramItems | null>(null);
+  const delayRef = useRef(PREVIEW_DELAY);
+  const stepsId = useId();
   const [edgeGradients, setEdgeGradients] = useLocalStorage<EdgeGradientDef[]>('reactToolBox_mermaidEditor_edgeGradients', []);
   const [nodeGradients, setNodeGradients] = useLocalStorage<NodeGradientDef[]>('reactToolBox_mermaidEditor_nodeGradients', []);
-  const [renderMode, setRenderMode] = useLocalStorage<'standard' | 'gradient'>('reactToolBox_mermaidEditor_renderMode', 'standard');
-  const [gradientThemeId, setGradientThemeId] = useLocalStorage<string>('reactToolBox_mermaidEditor_gradientThemeId', 'vibrant');
+  const [mode, setMode] = useLocalStorage<'standard' | 'documentation'>('reactToolBox_mermaidEditor_renderMode', 'standard');
+  // The theme last used on the side of the Normal/Gradient toggle that is not showing.
+  const [otherThemeId, setOtherThemeId] = useLocalStorage<string>('reactToolBox_mermaidEditor_otherThemeId', '');
   const svgContainerRef = useRef<HTMLDivElement>(null);
-  const renderCounterRef = useRef(0);
-  const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const [monacoTheme, setMonacoTheme] = useState('mermaid-light');
 
   // Get current theme - memoized to avoid new object reference every render
-  const currentTheme = useMemo(() => getThemeById(selectedThemeId) || CUSTOM_THEMES[0], [selectedThemeId]);
+  // Existing sessions may have selected Documentation from the old theme menu.
+  const activeMode = mode === 'standard' && selectedThemeId === 'documentation' ? 'documentation' : mode;
+  const standardThemeId = selectedThemeId === 'documentation' ? 'built-in-default' : selectedThemeId;
+  const themeId = activeMode === 'documentation' ? 'documentation' : standardThemeId;
+  const currentTheme = useMemo(() => getThemeById(themeId) || CUSTOM_THEMES[0], [themeId]);
+  const gradient = isGradient(currentTheme);
 
   // Detect dark mode and switch Monaco theme
   useEffect(() => {
@@ -374,10 +439,6 @@ const MermaidEditor: React.FC = () => {
     return () => observer.disconnect();
   }, []);
 
-  const handleEditorMount: OnMount = (monacoEditor) => {
-    editorRef.current = monacoEditor;
-  };
-
   // Toggle editor visibility
   const toggleEditorVisibility = () => {
     setIsEditorVisible(prev => !prev);
@@ -386,1057 +447,664 @@ const MermaidEditor: React.FC = () => {
   // Handle theme selection
   const handleThemeSelect = useCallback((theme: CustomTheme) => {
     setSelectedThemeId(theme.id);
+    setMode('standard');
+    setDiagramBgColor(theme.suggestedBgColor ?? '#ffffff');
+  }, [setSelectedThemeId, setDiagramBgColor, setMode]);
 
-    // Auto-set suggested background color if theme has one
-    if (theme.suggestedBgColor) {
-      setDiagramBgColor(theme.suggestedBgColor);
+  const changeMode = (next: typeof mode) => {
+    if (selectedThemeId === 'documentation') setSelectedThemeId(standardThemeId);
+    setMode(next);
+    const theme = getThemeById(next === 'documentation' ? 'documentation' : standardThemeId);
+    setDiagramBgColor(theme?.suggestedBgColor ?? '#ffffff');
+  };
+
+  const setGradient = (on: boolean) => {
+    if (on === gradient) return;
+    setOtherThemeId(currentTheme.id);
+    handleThemeSelect(sideTheme(on, otherThemeId));
+  };
+
+  // Modes saved by earlier versions, moved over before the first paint.
+  useLayoutEffect(() => {
+    const saved: string = mode;
+    if (saved === 'swimlanes') changeMode('documentation');
+    else if (saved === 'gradient') {
+      if (gradient) handleThemeSelect(currentTheme);
+      else setGradient(true);
     }
-  }, [setSelectedThemeId]);
+    // Only a change of the saved mode can bring in an old value.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
 
-  // Initialize mermaid with improved configuration
-  useEffect(() => {
-    const initMermaid = async () => {
-      try {
-        const m = await getMermaid();
-        const config: any = {
-          startOnLoad: false,
-          theme: currentTheme.mermaidTheme || 'base',
-          securityLevel: 'loose',
-          er: { useMaxWidth: false },
-          flowchart: {
-            useMaxWidth: false,
-            htmlLabels: true,
-            curve: 'basis',
-            rankSpacing: 80,
-            nodeSpacing: 50,
-            diagramPadding: 8,
-          },
-          sequence: { useMaxWidth: false },
-          gantt: { useMaxWidth: false },
-          logLevel: 'fatal',
-        };
+  const request = useMemo(() => ({ code, currentTheme, autoLayout }), [code, currentTheme, autoLayout]);
+  interface Outcome {
+    request: typeof request;
+    layout?: Layout;
+    svg?: string;
+    error?: CodeError;
+    graph?: FlowGraph | null;
+  }
+  const [result, setResult] = useState<Outcome | null>(null);
+  // The last diagram that rendered. It stays on screen while the code is being changed or is broken.
+  const [drawn, setDrawn] = useState<Outcome | null>(null);
+  // A new label keeps the edge numbers, so styling can go on before the diagram is drawn again.
+  const [relabelled, setRelabelled] = useState<{ result: Outcome | null; code: string } | null>(null);
+  const hasCode = !!code.trim();
+  const currentResult = result?.request === request ? result : null;
+  const styling = step === 'Style';
+  // Until the diagram for new code is drawn, its nodes and edge numbers may be other ones.
+  const behind = useMemo(() => !!result && !sameDiagram(code, result.request.code)
+    && !(relabelled?.result === result && sameDiagram(code, relabelled.code)), [code, result, relabelled]);
+  const svgContent = drawn?.svg ?? '';
+  const error = result?.error;
+  const isRendering = hasCode && !currentResult;
+  const styleable = !!result?.graph && !error && !result.layout?.svg;
+  const styleReason = !hasCode ? 'Enter Mermaid code first.'
+    : styleable ? ''
+      : error ? 'Fix the diagram error first.'
+        : !result ? 'Available once the diagram has rendered.'
+          : result.layout?.svg ? `The ${result.layout.name} layout has no styling options.`
+            : 'Styling works on flowcharts only.';
+  if (styling && styleReason) setStep('Code');
+  delayRef.current = styling ? STYLE_DELAY : PREVIEW_DELAY;
 
-        // Add theme variables if present
-        if (currentTheme.themeVariables) {
-          config.themeVariables = currentTheme.themeVariables;
-        }
+  useLayoutEffect(() => {
+    const { code, currentTheme, autoLayout } = request;
+    if (!code.trim()) {
+      setResult(null);
+      setDrawn(null);
+      return;
+    }
 
-        m.initialize(config);
-        // Trigger re-render when theme changes
-        setRenderTrigger(prev => prev + 1);
-      } catch (err) {
-        console.error("Failed to initialize mermaid:", err);
-      }
+    let cancelled = false;
+    const finish = (outcome: Omit<Outcome, 'request'>) => {
+      if (cancelled) return;
+      setResult({ request, ...outcome });
+      if (outcome.svg) setDrawn({ request, ...outcome });
     };
-    initMermaid();
-    // currentTheme is derived from selectedThemeId (getThemeById(selectedThemeId))
-    // so it changes whenever selectedThemeId changes - we include it to satisfy React hooks rules
-  }, [selectedThemeId, currentTheme]);
-
-  // Auto-render diagram on code change
-  useEffect(() => {
-    if (code.trim()) {
-      // Debounce rendering to avoid excessive CPU usage while typing
-      const timer = setTimeout(() => {
-        setRenderTrigger(prev => prev + 1);
-      }, 500);
-
-      return () => clearTimeout(timer);
-    }
-  }, [code]);
-  
-  // Separate effect for rendering to handle DOM updates safely
-  useEffect(() => {
-    if (!renderTrigger || !code.trim()) return;
 
     const renderSvg = async () => {
-      setIsRendering(true);
-      setError('');
-
       try {
-        // ── Gradient mode: custom SVG renderer ──
-        if (renderMode === 'gradient') {
-          const parsed = parseFlowchart(code);
-          if (!parsed) {
-            setError('Gradient mode only supports flowchart/graph diagrams. Switch to Standard mode for other diagram types.');
-            setSvgContent('');
-            setIsRendering(false);
+        const standardRender = standardRenderQueue.then(async () => {
+          const mermaid = await getMermaid();
+          if (cancelled) return;
+
+          const docs = currentTheme.id === 'documentation';
+          mermaid.initialize({
+            themeCSS: docs ? `
+              .node rect, .actor { rx: ${documentProfile.radius}px; ry: ${documentProfile.radius}px; }
+              .nodeLabel b, .actor { font-weight: 600; }
+              .nodeLabel:has(b), .edgeLabel, .messageText {
+                font-family: ${documentProfile.mono}; font-size: 12px;
+              }
+              .nodeLabel b { font-family: ${documentProfile.sans}; font-size: 14px; }
+              .messageText { paint-order: stroke; stroke: ${documentProfile.paper}; stroke-width: 3px; }
+              .cluster-label { font-weight: 600; letter-spacing: .5px; }
+            ` : currentTheme.themeCSS ?? '',
+            themeVariables: currentTheme.themeVariables,
+            startOnLoad: false,
+            theme: currentTheme.mermaidTheme || 'base',
+            securityLevel: 'strict',
+            er: { useMaxWidth: false },
+            flowchart: {
+              useMaxWidth: false,
+              htmlLabels: true,
+              curve: docs ? 'stepAfter' : 'basis',
+              rankSpacing: 80,
+              nodeSpacing: 50,
+              diagramPadding: docs ? 24 : 8,
+            },
+            sequence: { useMaxWidth: false },
+            gantt: { useMaxWidth: false },
+            logLevel: 'fatal',
+          });
+
+          const layout = docs
+            ? await chooseDocumentLayout(code, autoLayout, async source =>
+              (await mermaid.mermaidAPI.getDiagramFromText(source)).db)
+            : undefined;
+          if (layout?.svg) {
+            finish({ svg: layout.svg, layout });
             return;
           }
-          const gradTheme = getFlowchartThemeById(gradientThemeId);
-          // Build per-node overrides from nodeGradients state
-          const nodeOvr: Record<string, NodeOverride> = {};
-          for (const ng of nodeGradients) {
-            if (!nodeOvr[ng.nodeId]) nodeOvr[ng.nodeId] = {};
-            if (ng.property === 'fill' && ng.stops.length >= 2) {
-              nodeOvr[ng.nodeId].gradientStops = ng.stops;
-            } else if (ng.property === 'color' && ng.stops.length >= 1) {
-              nodeOvr[ng.nodeId].textGradientStops = ng.stops;
-            } else if (ng.property === 'stroke' && ng.stops.length >= 1) {
-              nodeOvr[ng.nodeId].strokeGradientStops = ng.stops;
-            } else if (ng.property === 'stroke-width' && ng.stops.length >= 1) {
-              nodeOvr[ng.nodeId].strokeWidth = parseInt(ng.stops[0].color, 10) || 1;
-            }
+          // Mermaid would draw a box with this message instead of failing.
+          if (code.length > MAX_CODE_LENGTH) throw new Error('The code is longer than the 50,000 characters Mermaid accepts.');
+          const container = document.createElement('div');
+          container.style.position = 'absolute';
+          container.style.left = '-9999px';
+          container.style.width = '1200px';
+          container.style.height = '800px';
+          document.body.appendChild(container);
+
+          try {
+            const render = (source: string) => mermaid.render(`mermaid-${++diagramId}`, source, container);
+            const { svg } = await render(code).catch(err => {
+              if (layout) throw err;
+              const retry = labelFallback(code);
+              if (retry === code) throw err;
+              container.replaceChildren();
+              return render(retry);
+            });
+            const graph = await readFlowGraph(mermaid, code).catch(() => null);
+            finish({ svg, layout, graph });
+          } finally {
+            container.remove();
+            // The ELK renderer leaves its work area on the page when it fails.
+            document.querySelector('body > #cy')?.remove();
           }
-          // Build per-edge overrides from edgeGradients state
-          const edgeOvr: Record<string, EdgeOverride> = {};
-          for (const eg of edgeGradients) {
-            const key = String(eg.edgeIndex);
-            if (!edgeOvr[key]) edgeOvr[key] = {};
-            if (eg.property === 'stroke' && eg.stops.length >= 1) {
-              edgeOvr[key].colorStops = eg.stops;
-            } else if (eg.property === 'color' && eg.stops.length >= 1) {
-              edgeOvr[key].textColorStops = eg.stops;
-            } else if (eg.property === 'stroke-width' && eg.stops.length >= 1) {
-              edgeOvr[key].strokeWidth = parseInt(eg.stops[0].color, 10) || 1;
-            }
-          }
-          const svg = renderFlowchartSVG(parsed, gradTheme, {
-            showLegend: true,
-            showShadows: true,
-            background: diagramBgColor,
-            nodeOverrides: nodeOvr,
-            edgeOverrides: edgeOvr,
-          });
-          setSvgContent(svg);
-          setIsRendering(false);
-          return;
-        }
-
-        // ── Standard mode: Mermaid rendering ──
-        // Pre-process the code
-        let processedCode = code;
-        processedCode = processedCode.replace(/(\w+)\s+--\s+([^-]+)\s+-->\s+(\w+)/g, '$1 -->|$2| $3');
-
-        // Create a temporary container that's not in the React tree
-        const tempContainer = document.createElement('div');
-        tempContainer.style.position = 'absolute';
-        tempContainer.style.left = '-9999px';
-        tempContainer.style.width = '1200px';
-        tempContainer.style.height = '800px';
-
-        // Append to body instead of the React tree
-        document.body.appendChild(tempContainer);
-
-        // Use a counter instead of Date.now() to avoid hydration issues
-        const m = await getMermaid();
-        renderCounterRef.current += 1;
-        const id = `mermaid-${renderCounterRef.current}`;
-        const { svg } = await m.render(id, processedCode, tempContainer);
-
-        // Store the SVG content in state
-        setSvgContent(svg);
-
-        // Clean up the temporary container
-        if (document.body.contains(tempContainer)) {
-          document.body.removeChild(tempContainer);
-        }
+        }).finally(clearLeakedNode);
+        standardRenderQueue = standardRender.catch(() => undefined);
+        await standardRender;
       } catch (err) {
-        console.error('Mermaid rendering error:', err);
-
-        // Provide better error messages
-        let errorMessage = "Failed to render diagram. ";
-
-        const errorStr = String(err);
-        if (errorStr.includes("suitable point for the given distance")) {
-          errorMessage += "There might be an issue with edge label positioning. Try the following:\n" +
-                         "1. Use '-->|Label|' syntax instead of '-- Label -->'\n" +
-                         "2. Add more space between nodes (add more text in node labels)\n" +
-                         "3. Try a simpler diagram first";
-        } else if (code.includes('erDiagram')) {
-          errorMessage += "ER diagrams are complex and may require simpler notation. Try a basic example first.";
-        } else if (code.includes('classDiagram')) {
-          errorMessage += "Check your class diagram syntax for proper formatting.";
-        } else {
-          errorMessage += err instanceof Error ? err.message : 'Please check your syntax.';
-        }
-
-        setError(errorMessage);
-        setSvgContent('');
-      } finally {
-        setIsRendering(false);
+        finish({ error: describeError(err, code) });
       }
     };
 
-    renderSvg();
-  }, [renderTrigger, code, renderMode, gradientThemeId, nodeGradients, edgeGradients, diagramBgColor]);
-  
-  // Separate effect to update the DOM with SVG content and apply gradients
-  useEffect(() => {
-    if (!svgContent || !svgContainerRef.current) return;
-
-    // Safely update the container after React has updated the DOM
-    const updateSvgContainer = () => {
-      if (svgContainerRef.current) {
-        // Clear the container
-        svgContainerRef.current.innerHTML = '';
-
-        // Create a wrapper div for the SVG
-        const wrapper = document.createElement('div');
-        wrapper.className = 'flex justify-center items-center w-full';
-        wrapper.innerHTML = svgContent;
-
-        // Append the wrapper
-        svgContainerRef.current.appendChild(wrapper);
-
-        // In gradient mode, SVG already has native gradients — skip post-render injection
-        if (renderMode !== 'gradient') {
-          // Apply gradients if the theme has them
-          if (currentTheme.gradients && currentTheme.gradientTargets) {
-            const svgElement = wrapper.querySelector('svg');
-            if (svgElement) {
-              applyThemeGradients(svgElement, currentTheme.gradients, currentTheme.gradientTargets);
-            }
-          }
-
-          // Apply per-edge gradients
-          if (edgeGradients.length > 0) {
-            const svgElement = wrapper.querySelector('svg');
-            if (svgElement) {
-              applyEdgeGradients(svgElement, edgeGradients);
-            }
-          }
-
-          // Apply per-node gradients
-          if (nodeGradients.length > 0) {
-            const svgElement = wrapper.querySelector('svg');
-            if (svgElement) {
-              applyNodeGradients(svgElement, nodeGradients);
-            }
-          }
-        }
-      }
-    };
-
-    // Use requestAnimationFrame to ensure DOM is ready
-    requestAnimationFrame(updateSvgContainer);
-
-    // Cleanup function to prevent memory leaks
+    const timer = setTimeout(renderSvg, delayRef.current);
     return () => {
-      if (svgContainerRef.current) {
-        svgContainerRef.current.innerHTML = '';
-      }
+      cancelled = true;
+      clearTimeout(timer);
     };
-    // currentTheme is derived from selectedThemeId but React hooks requires it in deps
-  }, [svgContent, selectedThemeId, currentTheme, edgeGradients, nodeGradients, renderMode]);
+  }, [request]);
 
-  // Apply background color to the SVG container
+  useLayoutEffect(() => {
+    const container = svgContainerRef.current;
+    if (!container || !drawn?.svg) return;
+
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = drawn.svg;
+    container.appendChild(wrapper);
+
+    const svg = wrapper.querySelector('svg');
+    if (svg && !drawn.layout?.svg) {
+      // The theme this SVG was made with: a newer one may still be rendering.
+      const theme = drawn.request.currentTheme;
+      styleElkEdges(svg, drawn.graph?.edges ?? []);
+      // Item gradients are painted in Gradient only; its themes all have gradients of their own.
+      if (theme.gradients && theme.gradientTargets) {
+        applyThemeGradients(svg, theme.gradients, theme.gradientTargets);
+        applyEdgeGradients(svg, edgeGradients, drawn.graph?.edges ?? []);
+        applyNodeGradients(svg, nodeGradients);
+      }
+      colorArrowheads(svg);
+    }
+
+    return () => container.replaceChildren();
+  }, [drawn, edgeGradients, nodeGradients]);
+
+  // Declared after the effect above: it reads the diagram that one has just drawn.
+  useLayoutEffect(() => {
+    const svg = svgContainerRef.current?.querySelector('svg');
+    const items = svg && styling ? diagramItems(svg, drawn?.graph?.edges ?? []) : null;
+    itemsRef.current = items;
+    if (!svg || !items) return;
+
+    markSelection(svg, items, selection);
+    const next: Partial<Record<Property, string>> = {};
+    for (const property of ['fill', 'stroke', 'color', 'stroke-width'] as const) {
+      const found = new Set(selection.ids.map(id => {
+        const item = items[selection.type].get(id);
+        return item ? currentValue(svg, item, property) : '';
+      }));
+      next[property] = found.size === 1 ? [...found][0] : '';
+    }
+    setValues(next);
+    return () => clearMarks(svg);
+  }, [drawn, edgeGradients, nodeGradients, styling, selection]);
+
+  // Keeps the chosen node in view: it may come from the list, or sit where the phone's panel opens.
   useEffect(() => {
-    if (svgContainerRef.current) {
-      svgContainerRef.current.style.backgroundColor = diagramBgColor;
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [diagramBgColor, svgContent]);
+    if (!styling || selection.type !== 'node' || selection.ids.length !== 1) return;
+    const timer = setTimeout(() => itemsRef.current?.node.get(selection.ids[0])?.shape?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), 100);
+    return () => clearTimeout(timer);
+  }, [styling, selection]);
 
-  // Trigger rendering instead of directly rendering
-  const renderDiagram = () => {
-    if (!code.trim()) {
-      setError('Please enter some Mermaid diagram code.');
-      return;
-    }
-    
-    // Just increment the trigger to cause the useEffect to run
-    setRenderTrigger(prev => prev + 1);
+  useEffect(() => {
+    const model = monaco?.editor.getModel();
+    if (!monaco || !model) return;
+    const place = error?.place;
+    monaco.api.editor.setModelMarkers(model, 'mermaid', place && error ? [{
+      severity: monaco.api.MarkerSeverity.Error, message: error.message,
+      startLineNumber: place.line, startColumn: place.from, endLineNumber: place.line, endColumn: place.to,
+    }] : []);
+  }, [monaco, error]);
+
+  const handleEditorMount: OnMount = (editor, api) => {
+    setMonaco({ editor, api });
+    // Tab indents, so Escape lets the next Tab leave the editor.
+    editor.onKeyDown(({ keyCode }) => {
+      if (keyCode === api.KeyCode.Escape) editor.updateOptions({ tabFocusMode: true });
+      else if (keyCode !== api.KeyCode.Tab && keyCode !== api.KeyCode.Shift) editor.updateOptions({ tabFocusMode: false });
+    });
+    editor.onDidBlurEditorText(() => editor.updateOptions({ tabFocusMode: false }));
   };
 
-  // Handle file upload
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const content = event.target?.result as string;
-      setCode(content);
-    };
-    reader.readAsText(file);
-  };
-  
-  // Download SVG function - serialize from actual DOM element
-  const handleDownloadSvg = () => {
-    if (!svgContent || !svgContainerRef.current) {
-      setError('No SVG to download. Please render the diagram first.');
+  const goTo = ({ line, from }: NonNullable<CodeError['place']>) => {
+    // A hidden editor cannot take the focus.
+    flushSync(() => {
+      setIsEditorVisible(true);
+      setPhonePane('edit');
+    });
+    if (monaco) {
+      monaco.editor.setPosition({ lineNumber: line, column: from });
+      monaco.editor.revealLineInCenter(line);
+      monaco.editor.focus();
       return;
     }
+    const field = editorPanelRef.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Mermaid code"]');
+    const start = code.split('\n').slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0) + from - 1;
+    field?.focus();
+    field?.setSelectionRange(start, start);
+  };
 
+  const present: Snapshot = { code, nodeGradients, edgeGradients };
+  const presentRef = useRef(present);
+  useLayoutEffect(() => { presentRef.current = present; });
+
+  const show = (next: Snapshot) => {
+    setCode(next.code);
+    setNodeGradients(next.nodeGradients);
+    setEdgeGradients(next.edgeGradients);
+    if (toastUndoes) clearToast();
+  };
+
+  const commit = (change: Partial<Snapshot>, tag?: string) => {
+    const before = presentRef.current;
+    const next = { ...before, ...change };
+    setHistory(current => record(current, before, next, tag, Date.now()));
+    show(next);
+  };
+
+  const travel = (direction: typeof undo) => {
+    const next = direction(history, presentRef.current);
+    if (!next) return;
+    setHistory(next.history);
+    show(next.present);
+  };
+
+  const handleUndoKeys = (event: KeyboardEvent) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.defaultPrevented) return;
+    const key = event.key.toLowerCase();
+    if (key !== 'z' && key !== 'y') return;
+    // Text fields and the code editor undo their own typing.
+    const target = event.target as HTMLElement;
+    if (target.closest('dialog, textarea, .monaco-editor, input:not([type="color"], [type="range"])')) return;
+    event.preventDefault();
+    travel(key === 'y' || event.shiftKey ? redo : undo);
+  };
+  const undoKeysRef = useRef(handleUndoKeys);
+  useEffect(() => { undoKeysRef.current = handleUndoKeys; });
+  useEffect(() => {
+    const listen = (event: KeyboardEvent) => undoKeysRef.current(event);
+    window.addEventListener('keydown', listen);
+    return () => window.removeEventListener('keydown', listen);
+  }, []);
+
+  const handleTyping = (next: string) => {
+    if (next === code) return;
+    // The code editor undoes typing itself; undo in Style never reaches past it.
+    setHistory(emptyHistory());
+    setCode(next);
+    if (toastUndoes) clearToast();
+  };
+
+  const replaceCode = (next: string, message: string) => {
+    if (next === code) return;
+    commit({ code: next });
+    setViewKey(key => key + 1);
+    setToastUndoes(hasCode);
+    showToast(message, 'info', 8000);
+  };
+  const loadCode = (next: string) => replaceCode(next, 'Code loaded');
+  const loadSample = (next: string) => replaceCode(next, 'Sample loaded');
+
+  const notify = (message: string, type: 'success' | 'error') => {
+    setToastUndoes(false);
+    showToast(message, type, type === 'error' ? 8000 : undefined);
+  };
+
+  const handleExport = async (action: ExportAction) => {
+    const svg = svgContainerRef.current?.querySelector('svg');
+    // Never an older diagram than the code.
+    if (!svg || !currentResult?.svg) return;
+    setExporting(true);
     try {
-      // Get the actual SVG element from the DOM (which has gradients applied)
-      const svgElement = svgContainerRef.current.querySelector('svg');
-      if (!svgElement) {
-        setError('SVG element not found.');
-        return;
-      }
-
-      // Clone the SVG element to avoid modifying the displayed one
-      const svgClone = svgElement.cloneNode(true) as SVGSVGElement;
-
-      // Add background rectangle if color is not white
-      if (diagramBgColor !== '#ffffff') {
-        const backgroundRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-        backgroundRect.setAttribute('width', '100%');
-        backgroundRect.setAttribute('height', '100%');
-        backgroundRect.setAttribute('fill', diagramBgColor);
-
-        // Insert as first child (behind everything)
-        svgClone.insertBefore(backgroundRect, svgClone.firstChild);
-      }
-
-      // Serialize the SVG with gradients and background
-      const serializer = new XMLSerializer();
-      const svgString = serializer.serializeToString(svgClone);
-
-      const blob = new Blob([svgString], { type: 'image/svg+xml' });
-      const url = URL.createObjectURL(blob);
-
-      // Create a temporary anchor element
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'diagram.svg';
-      a.style.display = 'none';
-
-      // Use a safer approach that doesn't leave elements in the DOM
-      a.click();
-      URL.revokeObjectURL(url);
+      // The export copies the SVG before its first await, so the marks can return at once.
+      clearMarks(svg);
+      const work = exportDiagram(svg, diagramBgColor, action, exportName(code));
+      if (itemsRef.current) markSelection(svg, itemsRef.current, selection);
+      await work;
+      if (action.startsWith('copy')) notify(action === 'copy-png' ? 'PNG copied' : 'SVG code copied', 'success');
     } catch (err) {
-      console.error("Error downloading SVG:", err);
-      setError("Failed to download SVG. Please try again.");
+      notify(err instanceof Error ? err.message : 'The diagram could not be exported.', 'error');
+    } finally {
+      setExporting(false);
     }
   };
 
-  // Enhanced sample loading that fixes common issues
-  const loadSample = (sampleCode: string) => {
-    // Pre-process the code
-    let processedCode = sampleCode;
-    processedCode = processedCode.replace(/(\w+)\s+--\s+([^-]+)\s+-->\s+(\w+)/g, '$1 -->|$2| $3');
-    
-    setCode(processedCode);
-    setError('');
-    setSvgContent('');
+  const nodes = result?.graph?.nodes ?? [];
+
+  // The diagram's edges, in Mermaid's numbering (the one linkStyle uses)
+  const parsedEdges = result?.graph?.edges;
+  // The label field is one line, so line breaks are edited as <br/>.
+  const edges = (parsedEdges ?? []).map(({ from, to, label }, index) => ({ index, from, to, label: label.replaceAll('\n', '<br/>') }));
+  const styleItems = {
+    node: nodes.map(({ id, label }) => ({ id, name: label === id ? id : `${id}: ${label.replaceAll('\n', ' ')}` })),
+    edge: edges.map(({ index, from, to, label }) => ({ id: String(index), name: `${from} → ${to}${label ? ` (${label})` : ''}` })),
+  };
+  // Items can disappear when the code changes.
+  const selectedIds = selection.ids.filter(id => styleItems[selection.type].some(item => item.id === id));
+
+  const choose = (next: Selection) => {
+    setSelection(next);
+    if (next.ids.length) setStyleList(next.type);
   };
 
-  // Parse style string into a map of property-value pairs
-  const parseStyleString = (styleStr: string): Record<string, string> => {
-    const styleObj: Record<string, string> = {};
-    if (!styleStr) return styleObj;
+  const clearSelection = () => setSelection(current => ({ type: current.type, ids: [] }));
 
-    // Remove "style nodeId " prefix if it exists
-    const cleanStyleStr = styleStr.replace(/^style\s+\w+\s+/, '');
+  const itemUnder = (event: React.MouseEvent) =>
+    itemsRef.current && itemAt(itemsRef.current, event.target as Node, event.clientX, event.clientY);
 
-    // Split by comma and extract property:value pairs
-    cleanStyleStr.split(',').forEach(pair => {
-      const [prop, val] = pair.split(':').map(s => s.trim());
-      if (prop && val) {
-        styleObj[prop] = val;
-      }
-    });
-
-    return styleObj;
+  const handleCanvasPress = (event: React.MouseEvent) => {
+    if (!styling || !itemsRef.current) return;
+    event.preventDefault();
+    if (behind) return;
+    choose(select(selection, itemUnder(event), event.shiftKey));
   };
 
-  // Convert style object back to Mermaid style string
-  const styleObjToString = (styleObj: Record<string, string>): string => {
-    return Object.entries(styleObj)
-      .map(([prop, val]) => `${prop}:${val}`)
-      .join(',');
-  };
-
-  // Extract nodes from the current diagram code
-  const nodes = useMemo(() => {
-    const nodesMap = new Map<string, {id: string; label: string; styles: Record<string, string>}>();
-
-    // Helper function to get styles for a node
-    const getNodeStyles = (nodeId: string): Record<string, string> => {
-      const styleRegex = new RegExp(`style\\s+${nodeId}\\s+([^\\n]+)`, 'i');
-      const styleMatch = code.match(styleRegex);
-      const styles: Record<string, string> = {};
-      if (styleMatch) {
-        const styleStr = styleMatch[1];
-        styleStr.split(',').forEach(pair => {
-          const [prop, val] = pair.split(':').map(s => s.trim());
-          if (prop && val) {
-            styles[prop] = val;
-          }
-        });
-      }
-      return styles;
-    };
-
-    // Helper function to add a node if not already present
-    const addNode = (id: string, label?: string) => {
-      if (!nodesMap.has(id) && id.length > 0) {
-        // Skip keywords
-        const keywords = ['graph', 'subgraph', 'end', 'style', 'classDef', 'class', 'click', 'TD', 'TB', 'BT', 'RL', 'LR'];
-        if (keywords.includes(id.toUpperCase()) || keywords.includes(id)) {
-          return;
-        }
-        nodesMap.set(id, {
-          id,
-          label: label || id,
-          styles: getNodeStyles(id)
-        });
-      }
-    };
-
-    // 1. Match nodes with explicit labels: A[label], B{label}, C(label), D((label)), E([label]), F[[label]], G[(label)]
-    const labeledNodeRegex = /\b([A-Za-z][A-Za-z0-9_]*)(?:\[\[([^\]]*)\]\]|\[\(([^\)]*)\)\]|\(\[([^\]]*)\]\)|\[([^\]]*)\]|\{([^\}]*)\}|\(\(([^\)]*)\)\)|\(([^\)]*)\))/g;
-    let match;
-
-    while ((match = labeledNodeRegex.exec(code)) !== null) {
-      const id = match[1];
-      const label = match[2] || match[3] || match[4] || match[5] || match[6] || match[7] || match[8] || id;
-      addNode(id, label);
+  const handleEdgeLabelChange = async (edgeIndex: number, newLabel: string) => {
+    const next = await relabelEdge(code, edgeIndex, newLabel, parseFlow).catch(() => null);
+    if (next === null || presentRef.current.code !== code) {
+      notify('This label could not be changed here. Edit it in the code.', 'error');
+    } else {
+      setRelabelled({ result, code: next });
+      commit({ code: next });
     }
-
-    // 2. Match nodes in relationship lines without explicit labels: A --> B, C --- D, E -.-> F
-    const relationshipRegex = /\b([A-Za-z][A-Za-z0-9_]*)\s*(?:-->|---|-\.-|==>|--[^>]|-.->|<-->|<--->)\s*(?:\|[^|]*\|)?\s*([A-Za-z][A-Za-z0-9_]*)\b/g;
-
-    while ((match = relationshipRegex.exec(code)) !== null) {
-      addNode(match[1]);
-      addNode(match[2]);
-    }
-
-    return Array.from(nodesMap.values());
-  }, [code]);
-
-  // Extract edges from the current diagram code
-  const edges = useMemo(() => {
-    const edgesArray: Array<{
-      index: number;
-      from: string;
-      to: string;
-      label: string;
-      styles: Record<string, string>;
-    }> = [];
-
-    // Helper function to get styles for an edge by index
-    const getEdgeStyles = (edgeIndex: number): Record<string, string> => {
-      const linkStyleRegex = new RegExp(`linkStyle\\s+${edgeIndex}\\s+([^\\n]+)`, 'i');
-      const linkStyleMatch = code.match(linkStyleRegex);
-      const styles: Record<string, string> = {};
-      if (linkStyleMatch) {
-        const styleStr = linkStyleMatch[1];
-        styleStr.split(',').forEach(pair => {
-          const [prop, val] = pair.split(':').map(s => s.trim());
-          if (prop && val) {
-            styles[prop] = val;
-          }
-        });
-      }
-      return styles;
-    };
-
-    // Parse edges IN ORDER to match 0-based indexing used by linkStyle
-    // Match: A --> B, A -->|Label| B, A ---|Label| B, etc.
-    const edgeRegex = /\b([A-Za-z][A-Za-z0-9_]*)(?:\s*(?:\[\[.*?\]\]|\(\(.*?\)\)|\[.*?\]|\(.*?\)|\{.*?\}|>.*?\]))?[\s\n]*(-->|---|==>|-.->|<-->|<--->)[\s\n]*(?:\|([^|]*)\|)?[\s\n]*([A-Za-z][A-Za-z0-9_]*)\b/g;
-    let match;
-    let edgeIndex = 0;
-
-    while ((match = edgeRegex.exec(code)) !== null) {
-      const from = match[1];
-      const to = match[4];
-      const label = match[3] || '';
-
-      edgesArray.push({
-        index: edgeIndex,
-        from,
-        to,
-        label,
-        styles: getEdgeStyles(edgeIndex)
-      });
-
-      edgeIndex++;
-    }
-
-    return edgesArray;
-  }, [code]);
-
-  // Apply style change from the NodeStylePanel
-  const handleNodeStyleChange = (nodeId: string, property: string, value: string) => {
-    // In gradient mode, store as node gradient override instead of Mermaid style directive
-    if (renderMode === 'gradient') {
-      if (property === 'stroke-width') {
-        // Store stroke-width as a special gradient entry the renderer understands
-        const widthVal = parseInt(value.replace('px', ''), 10) || 1;
-        handleNodeGradientChange(nodeId, 'stroke-width', [{ offset: '0%', color: String(widthVal) }]);
-      } else {
-        // For color values, store as a single-stop "gradient"
-        const stops = [{ offset: '0%', color: value }, { offset: '100%', color: value }];
-        handleNodeGradientChange(nodeId, property, stops);
-      }
-      return;
-    }
-
-    // Use functional update to prevent race conditions in bulk operations
-    setCode(currentCode => {
-      // Check if this node already has styling
-      const existingStyleRegex = new RegExp(`style\\s+${nodeId}\\s+([^\\n]+)`, 'i');
-      const existingStyleMatch = currentCode.match(existingStyleRegex);
-
-      let newCode = currentCode;
-
-      if (existingStyleMatch) {
-        // Parse existing style
-        const existingStyles = parseStyleString(existingStyleMatch[1]);
-
-        // Update with new property value
-        existingStyles[property] = value;
-
-        // Create the new style declaration
-        const newStyleDeclaration = `style ${nodeId} ${styleObjToString(existingStyles)}`;
-
-        // Replace in the code
-        newCode = currentCode.replace(existingStyleRegex, newStyleDeclaration);
-      } else {
-        // No existing style, create a new one
-        const styleObj: Record<string, string> = {
-          [property]: value
-        };
-
-        const styleDeclaration = `style ${nodeId} ${styleObjToString(styleObj)}`;
-
-        if (currentCode.includes('style ')) {
-          // Find the last style declaration
-          const lines = currentCode.split('\n');
-          let lastStyleIndex = -1;
-
-          for (let i = lines.length - 1; i >= 0; i--) {
-            if (lines[i].trim().startsWith('style ')) {
-              lastStyleIndex = i;
-              break;
-            }
-          }
-
-          if (lastStyleIndex !== -1) {
-            // Insert after the last style
-            lines.splice(lastStyleIndex + 1, 0, styleDeclaration);
-            newCode = lines.join('\n');
-          } else {
-            // Couldn't find the style section, append to end
-            newCode = `${currentCode}\n\n${styleDeclaration}`;
-          }
-        } else {
-          // No existing styles, append to the end with a blank line
-          newCode = `${currentCode}\n\n${styleDeclaration}`;
-        }
-      }
-
-      return newCode;
-    });
-
-    // Trigger a re-render after a small delay
-    setTimeout(() => {
-      setRenderTrigger(prev => prev + 1);
-    }, 100);
   };
 
-  // Remove all style declarations for the given node IDs
-  const handleResetStyles = (nodeIds: string[]) => {
-    setCode(currentCode => {
-      const lines = currentCode.split('\n');
-      const filtered = lines.filter(line => {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('style ')) return true;
-        // Check if this style line targets any of the nodeIds
-        return !nodeIds.some(id => {
-          const regex = new RegExp(`^style\\s+${id}\\s`);
-          return regex.test(trimmed);
-        });
-      });
-      // Clean up any trailing empty lines left behind
-      let result = filtered.join('\n');
-      result = result.replace(/\n{3,}/g, '\n\n').trimEnd();
-      return result;
-    });
-    setTimeout(() => {
-      setRenderTrigger(prev => prev + 1);
-    }, 100);
-  };
-
-  // Apply style change from the EdgeStylePanel
-  const handleEdgeStyleChange = (edgeIndex: number, property: string, value: string) => {
-    // In gradient mode, store as edge gradient override
-    if (renderMode === 'gradient') {
-      if (property === 'stroke-width') {
-        const widthVal = parseInt(value.replace('px', ''), 10) || 1;
-        handleEdgeGradientChange(edgeIndex, 'stroke-width', [{ offset: '0%', color: String(widthVal) }]);
-      } else {
-        const stops = [{ offset: '0%', color: value }, { offset: '100%', color: value }];
-        handleEdgeGradientChange(edgeIndex, property, stops);
-      }
-      return;
-    }
-
-    setCode(currentCode => {
-      const existingLinkStyleRegex = new RegExp(`linkStyle\\s+${edgeIndex}\\s+([^\\n]+)`, 'i');
-      const existingLinkStyleMatch = currentCode.match(existingLinkStyleRegex);
-
-      let newCode = currentCode;
-
-      if (existingLinkStyleMatch) {
-        // Parse existing style
-        const existingStyles = parseStyleString(existingLinkStyleMatch[1]);
-
-        // Update with new property value
-        existingStyles[property] = value;
-
-        // CRITICAL: Ensure fill:none is always present (mermaid requirement)
-        if (!existingStyles['fill']) {
-          existingStyles['fill'] = 'none';
-        }
-
-        // Create the new linkStyle declaration
-        const newLinkStyleDeclaration = `linkStyle ${edgeIndex} ${styleObjToString(existingStyles)}`;
-
-        // Replace in the code
-        newCode = currentCode.replace(existingLinkStyleRegex, newLinkStyleDeclaration);
-      } else {
-        // No existing linkStyle, create a new one
-        const styleObj: Record<string, string> = {
-          [property]: value,
-          fill: 'none' // CRITICAL: Always include fill:none
-        };
-
-        const linkStyleDeclaration = `linkStyle ${edgeIndex} ${styleObjToString(styleObj)}`;
-
-        if (currentCode.includes('linkStyle ')) {
-          // Find the last linkStyle declaration
-          const lines = currentCode.split('\n');
-          let lastLinkStyleIndex = -1;
-
-          for (let i = lines.length - 1; i >= 0; i--) {
-            if (lines[i].trim().startsWith('linkStyle ')) {
-              lastLinkStyleIndex = i;
-              break;
-            }
-          }
-
-          if (lastLinkStyleIndex !== -1) {
-            // Insert after the last linkStyle
-            lines.splice(lastLinkStyleIndex + 1, 0, linkStyleDeclaration);
-            newCode = lines.join('\n');
-          } else {
-            // Couldn't find the linkStyle section, append to end
-            newCode = `${currentCode}\n\n${linkStyleDeclaration}`;
-          }
-        } else {
-          // No existing linkStyles, append to the end with a blank line
-          newCode = `${currentCode}\n\n${linkStyleDeclaration}`;
-        }
-      }
-
-      return newCode;
-    });
-
-    setTimeout(() => {
-      setRenderTrigger(prev => prev + 1);
-    }, 100);
-  };
-
-  // Change edge label
-  const handleEdgeLabelChange = (edgeIndex: number, newLabel: string) => {
-    setCode(currentCode => {
-      // Parse edges in order to find the Nth edge
-      const edgeRegex = /\b([A-Za-z][A-Za-z0-9_]*)(?:\s*(?:\[\[.*?\]\]|\(\(.*?\)\)|\[.*?\]|\(.*?\)|\{.*?\}|>.*?\]))?[\s\n]*(-->|---|==>|-.->|<-->|<--->)[\s\n]*(?:\|([^|]*)\|)?[\s\n]*([A-Za-z][A-Za-z0-9_]*)\b/g;
-      let match;
-      let currentIndex = 0;
-      let newCode = currentCode;
-
-      // Reset regex to start from beginning
-      edgeRegex.lastIndex = 0;
-
-      while ((match = edgeRegex.exec(currentCode)) !== null) {
-        if (currentIndex === edgeIndex) {
-          // Found the target edge
-          const fullMatch = match[0];
-          const from = match[1];
-          const arrow = match[2];
-          const to = match[4];
-          const oldLabel = match[3] || '';
-
-          let replacement: string;
-          if (newLabel.trim()) {
-            // Add or update label
-            replacement = `${from} ${arrow}|${newLabel}| ${to}`;
-          } else {
-            // Remove label
-            replacement = `${from} ${arrow} ${to}`;
-          }
-
-          // Replace this specific occurrence
-          newCode = currentCode.slice(0, match.index) + replacement + currentCode.slice(match.index + fullMatch.length);
-          break;
-        }
-
-        currentIndex++;
-      }
-
-      return newCode;
-    });
-
-    setTimeout(() => {
-      setRenderTrigger(prev => prev + 1);
-    }, 100);
-  };
-
-  // Remove linkStyle declarations for the given edge indices
-  const handleResetEdgeStyles = (edgeIndices: number[]) => {
-    setCode(currentCode => {
-      const lines = currentCode.split('\n');
-      const filtered = lines.filter(line => {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('linkStyle ')) return true;
-        // Check if this linkStyle line targets any of the edgeIndices
-        return !edgeIndices.some(idx => {
-          const regex = new RegExp(`^linkStyle\\s+${idx}\\s`);
-          return regex.test(trimmed);
-        });
-      });
-      // Clean up any trailing empty lines left behind
-      let result = filtered.join('\n');
-      result = result.replace(/\n{3,}/g, '\n\n').trimEnd();
-      return result;
-    });
-    setTimeout(() => {
-      setRenderTrigger(prev => prev + 1);
-    }, 100);
-  };
-
-  const handleEdgeGradientChange = (edgeIndex: number, property: string, stops: Array<{ offset: string; color: string }>) => {
-    setEdgeGradients(prev => {
-      const existing = prev.filter(g => !(g.edgeIndex === edgeIndex && g.property === property));
-      return [...existing, { edgeIndex, property, stops }];
-    });
-    setTimeout(() => { setRenderTrigger(prev => prev + 1); }, 100);
-  };
-
-  const handleEdgeGradientRemove = (edgeIndices: number[]) => {
-    setEdgeGradients(prev => prev.filter(g => !edgeIndices.includes(g.edgeIndex)));
-    setTimeout(() => { setRenderTrigger(prev => prev + 1); }, 100);
-  };
-
-  const handleNodeGradientChange = (nodeId: string, property: string, stops: Array<{ offset: string; color: string }>) => {
-    setNodeGradients(prev => {
-      const existing = prev.filter(g => !(g.nodeId === nodeId && g.property === property));
-      return [...existing, { nodeId, property, stops }];
-    });
-    setTimeout(() => { setRenderTrigger(prev => prev + 1); }, 100);
-  };
-
-  const handleNodeGradientRemove = (nodeIds: string[]) => {
-    setNodeGradients(prev => prev.filter(g => !nodeIds.includes(g.nodeId)));
-    setTimeout(() => { setRenderTrigger(prev => prev + 1); }, 100);
-  };
-
-  // Reset ALL manual styles (both nodes and edges) in one click
   const handleResetAllStyles = () => {
-    // Reset node styles from code
-    const allNodeIds = nodes.map(n => n.id);
-    handleResetStyles(allNodeIds);
-    // Reset edge styles from code
-    const allEdgeIndices = edges.map(e => e.index);
-    handleResetEdgeStyles(allEdgeIndices);
-    // Reset gradient overrides
-    setNodeGradients([]);
-    setEdgeGradients([]);
-    setTimeout(() => { setRenderTrigger(prev => prev + 1); }, 100);
+    const nodeIds = [...nodes, ...result?.graph?.subgraphs ?? []].map(node => node.id);
+    const withoutNodeStyles = removeStyles(code, 'style', nodeIds);
+    commit({
+      code: removeStyles(withoutNodeStyles, 'linkStyle', edges.map(edge => String(edge.index))),
+      nodeGradients: [],
+      edgeGradients: [],
+    });
   };
+
+  const applyToSelected = (property: Property, value: string) => {
+    const shown = property === 'stroke-width' ? String(parseInt(value, 10)) : value;
+    // Only a finished diagram shows the item's real value.
+    if (currentResult && values[property] === shown) return;
+    const keyword = selection.type === 'node' ? 'style' : 'linkStyle';
+    // A saved gradient paints over the style line, so the newer edit replaces it.
+    // The same array when there is none: a new one makes the panel read the old diagram again.
+    const without = <T extends { property: string }>(gradients: T[], idOf: (gradient: T) => string) => {
+      const kept = gradients.filter(g => g.property !== property || !selectedIds.includes(idOf(g)));
+      return kept.length === gradients.length ? gradients : kept;
+    };
+    commit({
+      code: selectedIds.reduce((current, id) => setStyle(current, keyword, id, property, value), code),
+      ...(selection.type === 'node'
+        ? { nodeGradients: without(nodeGradients, g => g.nodeId) }
+        : { edgeGradients: without(edgeGradients, g => String(g.edgeIndex)) }),
+    }, `${selection.type}:${selectedIds}:${property}`);
+    // Shown at once; the next render reads the diagram again. Keeps the width slider stepping.
+    setValues(current => ({ ...current, [property]: shown }));
+  };
+  const selectedOverrides = selection.type === 'node'
+    ? nodeGradients.some(g => selectedIds.includes(g.nodeId))
+    : edgeGradients.some(g => selectedIds.includes(String(g.edgeIndex)));
+
+  const size = useMemo(() => {
+    if (!svgContent) return null;
+    const own = svgSize(svgContent);
+    return own.width && own.height ? own : { width: 800, height: 600 };
+  }, [svgContent]);
+  const layout = !error ? drawn?.layout : undefined;
 
   return (
-    <div className="h-[var(--tool-content-height)] flex flex-col bg-gradient-to-br from-gray-50 via-gray-100 to-gray-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-      {/* Controls Bar */}
-      <div className="px-6 py-4 flex flex-wrap items-center gap-4 border-b border-gray-200 dark:border-gray-800 flex-shrink-0">
-        <div className="flex-grow flex items-center gap-2">
-          <input
-            type="file"
-            id="fileInput"
-            accept=".txt,.md,.mmd"
-            className="hidden"
-            onChange={handleFileUpload}
-          />
-          <button
-            onClick={() => document.getElementById('fileInput')?.click()}
-            className="px-3 py-1.5 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded text-sm hover:bg-blue-200 dark:hover:bg-blue-900/50"
+    <section
+      className="tool-page flex h-[var(--tool-content-height)] min-h-[30rem] flex-col"
+      onKeyDown={event => { if (styling && event.key === 'Escape') clearSelection(); }}
+    >
+      <div className="tool-toolbar shrink-0">
+        <div className="min-w-0 flex-1 md:flex-none">
+          <StepTabs label="Diagram steps" steps={STEPS} current={step} idPrefix={stepsId} isEnabled={name => name === 'Code' || !styleReason} onSelect={setStep} />
+        </div>
+        {!styling && !isEditorVisible && (
+          <button type="button" className="tool-secondary max-md:hidden" onClick={toggleEditorVisibility}>Show editor</button>
+        )}
+        <button type="button" className="tool-secondary md:hidden" aria-expanded={moreOpen} aria-controls={`${stepsId}-appearance`} onClick={() => setMoreOpen(!moreOpen)}>
+          More
+        </button>
+
+        <div id={`${stepsId}-appearance`} role="group" aria-label="Diagram appearance"
+          className={`${moreOpen ? 'flex' : 'hidden'} min-w-0 flex-wrap items-center gap-2 max-md:order-last max-md:w-full md:flex md:flex-1`}>
+          <select
+            aria-label="Render mode"
+            className="tool-field"
+            value={activeMode}
+            onChange={(event) => changeMode(event.target.value as typeof mode)}
           >
-            Load File
-          </button>
-          <button
-            onClick={() => setCode('')}
-            className="px-3 py-1.5 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded text-sm hover:bg-gray-300 dark:hover:bg-gray-600"
-          >
-            Clear
-          </button>
-          <SampleDiagrams onSelectSample={loadSample} renderMode={renderMode} />
-
-          {/* Theme Selector — only in standard mode */}
-          {renderMode === 'standard' && (
-            <div className="flex items-center gap-2">
-              <label className="text-sm text-gray-600 dark:text-gray-400">Theme:</label>
-              <ThemeSelector
-                selectedThemeId={selectedThemeId}
-                onSelectTheme={handleThemeSelect}
-              />
-            </div>
-          )}
-
-          {/* Render Mode Toggle */}
-          <div className="flex items-center gap-1 bg-gray-100 dark:bg-gray-800 rounded-lg p-0.5">
-            <button
-              onClick={() => { setRenderMode('standard'); setTimeout(() => setRenderTrigger(prev => prev + 1), 50); }}
-              className={`px-3 py-1 text-sm rounded-md transition-all ${
-                renderMode === 'standard'
-                  ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm font-medium'
-                  : 'text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              Standard
-            </button>
-            <button
-              onClick={() => { setRenderMode('gradient'); setTimeout(() => setRenderTrigger(prev => prev + 1), 50); }}
-              className={`px-3 py-1 text-sm rounded-md transition-all ${
-                renderMode === 'gradient'
-                  ? 'bg-gradient-to-r from-purple-500 to-pink-500 text-white shadow-sm font-medium'
-                  : 'text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              Gradient SVG
-            </button>
-          </div>
-
-          {/* Gradient Theme Selector (only in gradient mode) */}
-          {renderMode === 'gradient' && (
-            <div className="flex items-center gap-2">
-              <label className="text-sm text-gray-600 dark:text-gray-400">Style:</label>
-              <select
-                value={gradientThemeId}
-                onChange={(e) => { setGradientThemeId(e.target.value); setTimeout(() => setRenderTrigger(prev => prev + 1), 50); }}
-                className="text-sm bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-md px-2 py-1 text-gray-700 dark:text-gray-300"
-              >
-                {flowchartThemes.map(t => (
-                  <option key={t.id} value={t.id}>{t.name}</option>
-                ))}
-              </select>
-              {/* Theme preview swatches */}
-              <div className="flex gap-0.5">
-                {getFlowchartThemeById(gradientThemeId).previewColors.map((color, i) => (
-                  <div key={i} className="w-4 h-4 rounded-sm border border-gray-200 dark:border-gray-600" style={{ backgroundColor: color }} />
+            <option value="standard">Standard</option>
+            <option value="documentation">Documentation</option>
+          </select>
+          {activeMode === 'standard' && (
+            <>
+              <div className="flex" role="group" aria-label="Colour style">
+                {[false, true].map(on => (
+                  <button key={String(on)} type="button" aria-pressed={gradient === on} onClick={() => setGradient(on)}
+                    className={`${gradient === on ? SEGMENT_ON : SEGMENT} focus-visible:z-10 ${on ? '-ml-px rounded-l-none' : 'rounded-r-none'}`}>
+                    {on ? 'Gradient' : 'Normal'}
+                  </button>
                 ))}
               </div>
-            </div>
+              <ThemeSelector selectedThemeId={currentTheme.id} gradient={gradient} onSelectTheme={handleThemeSelect} />
+            </>
           )}
-
-          {/* Background Color Control */}
-          <div className="flex items-center gap-2">
-            <label className="text-sm text-gray-600 dark:text-gray-400">Background:</label>
+          {activeMode === 'documentation' && (
+            <select
+              aria-label="Documentation layout"
+              className="tool-field"
+              value={autoLayout ? 'auto' : 'native'}
+              onChange={event => setAutoLayout(event.target.value === 'auto')}
+            >
+              <option value="auto">Auto layout</option>
+              <option value="native">Native Mermaid</option>
+            </select>
+          )}
+          <label className="flex items-center gap-2 text-sm">
+            Background
             <input
               type="color"
               value={diagramBgColor}
-              onChange={(e) => setDiagramBgColor(e.target.value)}
-              className="w-8 h-8 rounded border border-gray-300 dark:border-gray-600 cursor-pointer"
-              title="Diagram Background Color"
+              onChange={(event) => setDiagramBgColor(event.target.value)}
+              className="size-9 cursor-pointer rounded border border-slate-300 dark:border-slate-600"
             />
-          </div>
+          </label>
         </div>
-        <div className="flex gap-2">
-          <button
-            onClick={renderDiagram}
-            disabled={isRendering}
-            className="px-4 py-1.5 bg-green-600 text-white rounded hover:bg-green-700 disabled:bg-gray-400"
-          >
-            {isRendering ? 'Rendering...' : 'Render Diagram'}
-          </button>
-          <button
-            onClick={handleDownloadSvg}
-            disabled={!svgContent}
-            className="px-4 py-1.5 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-gray-400"
-          >
-            Download SVG
-          </button>
-        </div>
+        <ExportMenu disabled={!currentResult?.svg || exporting} onExport={handleExport} />
       </div>
 
-      {/* Main Content - Three Column Layout */}
-      <main className="flex-1 p-6 overflow-hidden min-h-0">
-        <div className="h-full">
-          <div className={`grid gap-6 h-full ${
-            isEditorVisible ? 'grid-cols-1 lg:grid-cols-12' : 'grid-cols-1 lg:grid-cols-12'
-          }`}>
-            {/* Left Panel - Editor (Collapsible) */}
-            {isEditorVisible && (
-              <div className="lg:col-span-4 flex flex-col h-full min-h-0">
-                <div className="flex flex-col h-full bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden">
-                  <PanelHeader title="Mermaid Code">
-                    <div className="flex items-center gap-1 pr-2 border-r border-gray-300/50 dark:border-slate-600/50">
-                      <ToggleVisibilityButton
-                        isVisible={isEditorVisible}
-                        onToggle={toggleEditorVisibility}
-                      />
-                    </div>
-                  </PanelHeader>
+      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 sm:p-3">
+        {!styling && (
+          <div role="group" aria-label="Show" className="flex shrink-0 md:hidden">
+            {(['edit', 'preview'] as const).map(pane => (
+              <button key={pane} type="button" aria-pressed={phonePane === pane} onClick={() => setPhonePane(pane)}
+                className={`${phonePane === pane ? SEGMENT_ON : SEGMENT} flex-1 focus-visible:z-10 ${pane === 'edit' ? 'rounded-r-none' : '-ml-px rounded-l-none'}`}>
+                {pane === 'edit' ? 'Edit' : 'Preview'}
+                {pane === 'preview' && error && <span className="text-red-700 dark:text-red-300">(error)</span>}
+              </button>
+            ))}
+          </div>
+        )}
 
-                  {/* Monaco Code Editor with Mermaid syntax highlighting */}
-                  <div className="flex-1 min-h-0">
-                    <Editor
-                      height="100%"
-                      language="mermaid"
-                      theme={monacoTheme}
-                      value={code}
-                      onChange={(val) => setCode(val || '')}
-                      beforeMount={handleEditorWillMount}
-                      onMount={handleEditorMount}
-                      options={{
-                        minimap: { enabled: false },
-                        lineNumbers: 'on',
-                        wordWrap: 'on',
-                        scrollBeyondLastLine: false,
-                        fontSize: 14,
-                        automaticLayout: true,
-                        tabSize: 2,
-                        renderLineHighlight: 'line',
-                        overviewRulerLanes: 0,
-                        hideCursorInOverviewRuler: true,
-                        scrollbar: {
-                          verticalScrollbarSize: 8,
-                          horizontalScrollbarSize: 8,
-                        },
-                        padding: { top: 8 },
-                      }}
-                    />
-                  </div>
-                </div>
+        <div className={`grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-3 md:grid-rows-1 ${styling
+          ? 'grid-rows-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_18rem] lg:grid-cols-[minmax(0,1fr)_21rem]'
+          : `grid-rows-1 ${isEditorVisible ? 'md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]' : ''}`}`}>
+          {/* Hidden with CSS only: unmounting Monaco would lose its undo history. */}
+          <div
+            ref={editorPanelRef}
+            id={`${stepsId}-Code-panel`}
+            role="tabpanel"
+            aria-labelledby={`${stepsId}-Code-tab`}
+            className={styling ? 'hidden' : `group min-h-0 min-w-0 max-md:[grid-area:1/1] ${phonePane === 'edit' ? '' : 'max-md:invisible'} ${isEditorVisible ? '' : 'md:hidden'}`}
+          >
+            <div className="tool-panel flex h-full min-w-0 flex-col overflow-hidden">
+              <div className="tool-toolbar shrink-0 rounded-t-[inherit]" role="group" aria-label="Diagram source">
+                <SampleDiagrams onSelectSample={loadSample} />
+                <LoadCode onLoad={loadCode} />
+                <button type="button" className="tool-secondary" disabled={!code} onClick={() => replaceCode('', 'Code cleared')}>Clear</button>
+                <button type="button" className="tool-secondary ml-auto !px-2 max-md:hidden" aria-label="Hide editor" title="Hide editor" onClick={toggleEditorVisibility}>
+                  <EyeOffIcon />
+                </button>
               </div>
-            )}
 
-            {/* Middle Panel - Diagram Preview */}
-            <div className={`${
-              isEditorVisible
-                ? (svgContent ? 'lg:col-span-5' : 'lg:col-span-8')
-                : (svgContent ? 'lg:col-span-9' : 'lg:col-span-12')
-            } min-h-0`}>
-              <div className="flex flex-col h-full bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden">
-                <PanelHeader title="Diagram Preview">
-                  {!isEditorVisible && (
-                    <button
-                      onClick={toggleEditorVisibility}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:text-indigo-900 dark:hover:text-indigo-300 bg-indigo-100/50 dark:bg-indigo-600/20 hover:bg-indigo-200/50 dark:hover:bg-indigo-600/40 border border-indigo-300/30 dark:border-indigo-500/30 transition-all duration-200 mr-1"
-                      title="Show editor"
-                    >
-                      <svg className="w-[14px] h-[14px]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                      </svg>
-                      <span className="text-sm">Show Editor</span>
-                    </button>
-                  )}
-                </PanelHeader>
-
-                <div className="flex-1 overflow-auto p-4">
-                  {error && (
-                    <div className="text-red-500 dark:text-red-400 bg-red-50 dark:bg-red-900/20 p-4 rounded border border-red-200 dark:border-red-500/30 mb-4">
-                      <strong>Error:</strong> {error}
-                    </div>
-                  )}
-                  <div className="relative w-full min-h-full flex flex-col items-center">
-                    {!svgContent && !error && !isRendering && (
-                      <div className="absolute inset-0 flex items-center justify-center text-gray-500 dark:text-slate-400 text-center px-4">
-                        <div>
-                          <div className="text-lg mb-2">📊 Diagram Preview</div>
-                          <div className="text-sm">Click "Render Diagram" to preview</div>
-                        </div>
-                      </div>
-                    )}
-                    {isRendering && (
-                      <div className="absolute inset-0 flex items-center justify-center text-blue-500 dark:text-blue-400">
-                        <div className="text-center">
-                          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 dark:border-blue-400 mx-auto mb-2"></div>
-                          <div>Rendering diagram...</div>
-                        </div>
-                      </div>
-                    )}
-                    <div
-                      ref={svgContainerRef}
-                      className="w-full flex justify-center"
-                    />
-                  </div>
-                </div>
+              <div className="min-h-0 flex-1">
+                <ResilientMonacoEditor
+                  label="Mermaid code"
+                  language="mermaid"
+                  theme={monacoTheme}
+                  value={code}
+                  onChange={handleTyping}
+                  beforeMount={handleEditorWillMount}
+                  onEditorMount={handleEditorMount}
+                  options={{
+                    minimap: { enabled: false },
+                    lineNumbers: 'on',
+                    wordWrap: 'on',
+                    scrollBeyondLastLine: false,
+                    fontSize: 14,
+                    automaticLayout: true,
+                    tabSize: 2,
+                    renderLineHighlight: 'line',
+                    overviewRulerLanes: 0,
+                    hideCursorInOverviewRuler: true,
+                    scrollbar: {
+                      verticalScrollbarSize: 8,
+                      horizontalScrollbarSize: 8,
+                    },
+                    padding: { top: 8 },
+                  }}
+                />
               </div>
+              <p className={`${STATUS} max-md:hidden`}>
+                <span className="invisible group-focus-within:visible">Press Esc, then Tab to leave the editor.</span>
+              </p>
             </div>
+          </div>
 
-            {/* Right Panel - Node & Edge Styles (Tabbed) */}
-            {svgContent && (
-              <div className="lg:col-span-3 min-h-0">
-                <div className="flex flex-col h-full bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden">
-                  {/* Tabbed Header */}
-                  <div className="flex items-center border-b border-gray-200/50 dark:border-slate-700/50 bg-gradient-to-r from-indigo-50/50 to-purple-50/50 dark:from-slate-800/50 dark:to-slate-800/30">
-                    <button
-                      onClick={() => setActiveStyleTab('nodes')}
-                      className={`flex-1 px-4 py-3 text-sm font-medium transition-all ${
-                        activeStyleTab === 'nodes'
-                          ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 dark:border-indigo-400 bg-white/50 dark:bg-slate-900/50'
-                          : 'text-gray-600 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200 hover:bg-white/30 dark:hover:bg-slate-900/30'
-                      }`}
-                    >
-                      Nodes ({nodes.length})
-                    </button>
-                    <button
-                      onClick={() => setActiveStyleTab('edges')}
-                      className={`flex-1 px-4 py-3 text-sm font-medium transition-all ${
-                        activeStyleTab === 'edges'
-                          ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600 dark:border-indigo-400 bg-white/50 dark:bg-slate-900/50'
-                          : 'text-gray-600 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200 hover:bg-white/30 dark:hover:bg-slate-900/30'
-                      }`}
-                    >
-                      Edges ({edges.length})
-                    </button>
-                  </div>
-
-                  {/* Tab Content */}
-                  <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 custom-scrollbar min-h-0">
-                    {activeStyleTab === 'nodes' ? (
-                      <NodeStylePanel
-                        nodes={nodes}
-                        onStyleChange={handleNodeStyleChange}
-                        onResetStyles={(nodeIds) => {
-                          handleResetStyles(nodeIds);
-                          handleNodeGradientRemove(nodeIds);
-                        }}
-                        onResetAllStyles={handleResetAllStyles}
-                        themeDefaults={{
-                          fill: currentTheme.themeVariables?.primaryColor || currentTheme.previewColors?.[0],
-                          stroke: currentTheme.themeVariables?.primaryBorderColor || currentTheme.previewColors?.[1],
-                          color: currentTheme.themeVariables?.primaryTextColor || currentTheme.previewColors?.[2],
-                        }}
-                        nodeGradients={nodeGradients}
-                        onGradientChange={handleNodeGradientChange}
-                        onGradientRemove={handleNodeGradientRemove}
-                        renderMode={renderMode}
-                      />
-                    ) : (
-                      <EdgeStylePanel
-                        edges={edges}
-                        onStyleChange={handleEdgeStyleChange}
-                        onLabelChange={handleEdgeLabelChange}
-                        onResetStyles={(indices) => {
-                          handleResetEdgeStyles(indices);
-                          handleEdgeGradientRemove(indices);
-                        }}
-                        onResetAllStyles={handleResetAllStyles}
-                        themeDefaults={{
-                          stroke: currentTheme.themeVariables?.lineColor || currentTheme.previewColors?.[1],
-                        }}
-                        edgeGradients={edgeGradients}
-                        onGradientChange={handleEdgeGradientChange}
-                        onGradientRemove={handleEdgeGradientRemove}
-                        renderMode={renderMode}
-                      />
+          <div className={`min-h-0 min-w-0 ${styling ? '' : `max-md:[grid-area:1/1] ${phonePane === 'preview' ? '' : 'max-md:invisible'}`}`}>
+            <div className="tool-panel flex h-full min-w-0 flex-col overflow-hidden">
+              <DiagramCanvas
+                paperRef={svgContainerRef}
+                size={size}
+                background={diagramBgColor}
+                busy={isRendering}
+                outdated={!!error}
+                viewKey={viewKey}
+                onPress={handleCanvasPress}
+                isItem={styling && !behind ? event => !!itemUnder(event) : undefined}
+                banner={error && (
+                  <div role="status" className="min-h-0 overflow-auto rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 shadow-sm dark:border-red-900 dark:bg-red-950 dark:text-red-200">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                      <p className="min-w-0 flex-1 basis-60 break-words font-medium">{error.message}</p>
+                      {error.place && <button type="button" className="tool-secondary" onClick={() => goTo(error.place!)}>Go to line {error.place.line}</button>}
+                      {error.reload && <button type="button" className="tool-secondary" onClick={() => window.location.reload()}>Reload page</button>}
+                    </div>
+                    {error.details && (
+                      <details className="mt-1">
+                        <summary className="w-fit cursor-pointer">Details{size && ' (below is the last version that worked)'}</summary>
+                        <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-xs">{error.details}</pre>
+                      </details>
                     )}
                   </div>
-                </div>
+                )}
+              >
+                {!hasCode && (
+                  <div className="absolute inset-0 grid place-content-center justify-items-center gap-4 overflow-auto p-4 text-center">
+                    <div>
+                      <h2 className="font-semibold">Start with a sample, or write your own code</h2>
+                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">The diagram appears here as you type.</p>
+                    </div>
+                    <div className="flex max-w-lg flex-wrap justify-center gap-2">
+                      {SAMPLE_DIAGRAMS.slice(0, 5).map(sample => (
+                        <button key={sample.name} type="button" className="tool-secondary" onClick={() => loadSample(sample.code)}>{sample.name}</button>
+                      ))}
+                      <LoadCode onLoad={loadCode} />
+                    </div>
+                  </div>
+                )}
+                {isRendering && !size && !error && <p className="absolute left-3 top-3 text-sm text-slate-600 dark:text-slate-300">Rendering diagram…</p>}
+                {/* Only a slow diagram gets to see this. */}
+                {size && !error && (
+                  <p aria-hidden="true" className={`pointer-events-none absolute right-3 top-3 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600 transition-opacity dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 ${isRendering ? 'opacity-100 delay-700' : 'opacity-0'}`}>
+                    {styling && behind ? 'Updating… Styling is paused until the new diagram is ready.' : 'Updating…'}
+                  </p>
+                )}
+              </DiagramCanvas>
+              <p className={`${STATUS} ${layout || styleReason ? '' : 'max-md:hidden'}`}>
+                {layout && (
+                  <span>
+                    <strong>{layout.name}</strong>
+                    {layout.name === 'Native Mermaid' && ` · ${layout.reason}`}
+                    {layout.name === 'Native Mermaid' && /^\s*%%\s+@/m.test(code) && ' Custom annotations are treated as comments.'}
+                  </span>
+                )}
+                {styleReason ? <span>Style is unavailable: {styleReason}</span> : (
+                  <>
+                    <span className="[@media(pointer:coarse)]:hidden">Drag to move, Ctrl/⌘ + scroll to zoom</span>
+                    <span className="[@media(pointer:fine)]:hidden">Pinch to zoom</span>
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div
+            id={`${stepsId}-Style-panel`}
+            role="tabpanel"
+            aria-labelledby={`${stepsId}-Style-tab`}
+            className={styling ? 'flex min-h-0 min-w-0 flex-col max-md:max-h-[42dvh]' : 'hidden'}
+          >
+            {styling && (
+              <div className="tool-panel flex min-h-0 min-w-0 flex-auto flex-col overflow-hidden">
+                <StylePanel
+                  disabled={behind}
+                  items={styleItems}
+                  list={styleList}
+                  onListChange={setStyleList}
+                  selection={{ type: selection.type, ids: selectedIds }}
+                  values={values}
+                  onSelect={(item, additive) => choose(select(selection, item, additive))}
+                  onSelectAll={type => choose({ type, ids: styleItems[type].map(item => item.id) })}
+                  onClear={clearSelection}
+                  onStyleChange={applyToSelected}
+                  gradientNodes={gradient}
+                  onGradientChange={(property, stops) => commit({
+                    nodeGradients: [
+                      ...nodeGradients.filter(g => g.property !== property || !selectedIds.includes(g.nodeId)),
+                      ...selectedIds.map(nodeId => ({ nodeId, property, stops })),
+                    ],
+                  }, `gradient:${selectedIds}:${property}`)}
+                  hasOverrides={selectedOverrides}
+                  onRemoveOverrides={() => commit(selection.type === 'node'
+                    ? { nodeGradients: nodeGradients.filter(g => !selectedIds.includes(g.nodeId)) }
+                    : { edgeGradients: edgeGradients.filter(g => !selectedIds.includes(String(g.edgeIndex))) })}
+                  onResetAllStyles={handleResetAllStyles}
+                  edgeLabel={selection.type === 'edge' && selectedIds.length === 1 ? edges[Number(selectedIds[0])]?.label : undefined}
+                  onLabelChange={label => handleEdgeLabelChange(Number(selectedIds[0]), label)}
+                  onUndo={history.past.length ? () => travel(undo) : undefined}
+                  onRedo={history.future.length ? () => travel(redo) : undefined}
+                />
               </div>
             )}
           </div>
         </div>
-      </main>
-    </div>
+      </div>
+      <ToastNotification toast={toast} onClose={clearToast} action={toastUndoes ? { label: 'Undo', onClick: () => travel(undo) } : undefined} />
+    </section>
   );
 };
 

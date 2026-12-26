@@ -9,7 +9,9 @@ import {
   parseInput,
   computeConversions,
   getLocalTimezone,
+  isValidTimezone,
   ConversionResult,
+  TimestampUnit,
 } from '../utils/timestampUtils';
 
 /**
@@ -24,21 +26,21 @@ export default function TimestampConverterTool() {
   const urlTs = searchParams.get('ts');
 
   const [storedInput, setStoredInput] = useLocalStorage<string>('reactToolBox_timestamp_input', '');
-  const [storedTz, setStoredTz] = useLocalStorage<string>('reactToolBox_timestamp_tz', getLocalTimezone());
+  const [storedTz, setStoredTz] = useLocalStorage<string | null>('reactToolBox_timestamp_tz', null);
 
   const [input, setInputRaw] = useState<string>(urlTs || '');
-  const [currentTime, setCurrentTime] = useState<Date>(new Date());
-  const [timezone, setTimezoneRaw] = useState<string>(getLocalTimezone());
+  const [currentTime, setCurrentTime] = useState<Date | null>(null);
+  const [localTimezone, setLocalTimezone] = useState('UTC');
+  const [unit, setUnit] = useState<TimestampUnit>('auto');
+  const timezone = useMemo(() => isValidTimezone(storedTz) ? storedTz.trim() : localTimezone, [storedTz, localTimezone]);
+  const isClientReady = currentTime !== null;
 
   // Restore from localStorage when no URL param is present (after hydration)
   useEffect(() => {
     if (!urlTs && storedInput) {
       setInputRaw(storedInput);
     }
-    if (storedTz && storedTz !== getLocalTimezone()) {
-      setTimezoneRaw(storedTz);
-    }
-  }, [storedInput, storedTz, urlTs]);
+  }, [storedInput, urlTs]);
 
   // Wrap setters to also persist to localStorage
   const setInput = useCallback((value: string) => {
@@ -46,33 +48,18 @@ export default function TimestampConverterTool() {
     setStoredInput(value);
   }, [setStoredInput]);
 
-  const setTimezone = useCallback((value: string) => {
-    setTimezoneRaw(value);
-    setStoredTz(value);
-  }, [setStoredTz]);
-  const [error, setError] = useState<string | null>(null);
-
-  // Live-updating clock
+  // Browser time and timezone can differ from the server render.
   useEffect(() => {
+    setLocalTimezone(getLocalTimezone());
+    setCurrentTime(new Date());
     const id = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(id);
   }, []);
 
-  // Parse the user input into a Date
-  const parsedDate = useMemo<Date | null>(() => {
-    if (!input.trim()) return null;
-    const result = parseInput(input);
-    return result;
-  }, [input]);
-
-  // Set or clear error when parsedDate changes
-  useEffect(() => {
-    if (input.trim() && !parsedDate) {
-      setError('Unable to parse input as a valid date or timestamp.');
-    } else {
-      setError(null);
-    }
-  }, [input, parsedDate]);
+  const parsedDate = useMemo(() => isClientReady ? parseInput(input, unit) : null, [input, isClientReady, unit]);
+  const error = isClientReady && input.trim() && !parsedDate
+    ? 'Unable to parse input as a valid date or timestamp.'
+    : null;
 
   // Compute conversions from parsedDate
   const conversions = useMemo<ConversionResult[]>(() => {
@@ -82,8 +69,9 @@ export default function TimestampConverterTool() {
   // currentTime dependency refreshes relative time every second
 
   const handleUseCurrentTime = useCallback(() => {
-    setInput(String(Math.floor(Date.now() / 1000)));
-  }, []);
+    const now = Date.now();
+    setInput(String(unit === 'milliseconds' ? now : Math.floor(now / 1000)));
+  }, [setInput, unit]);
 
   const handleDatePickerChange = useCallback((value: string) => {
     if (!value) return;
@@ -91,30 +79,24 @@ export default function TimestampConverterTool() {
     if (!isNaN(d.getTime())) {
       setInput(d.toISOString());
     }
-  }, []);
+  }, [setInput]);
 
   return (
-    <div className="h-[var(--tool-content-height)] flex flex-col bg-gradient-to-br from-gray-50 via-gray-100 to-gray-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-      <main className="flex-1 p-6 overflow-hidden min-h-0">
-        <div className="w-full h-full">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-full">
-            {/* Left Panel - Input */}
-            <InputPanel
-              input={input}
-              currentTime={currentTime}
-              timezone={timezone}
-              error={error}
-              onInputChange={setInput}
-              onTimezoneChange={setTimezone}
-              onUseCurrentTime={handleUseCurrentTime}
-              onDatePickerChange={handleDatePickerChange}
-            />
-
-            {/* Right Panel - Results */}
-            <ResultsPanel conversions={conversions} />
-          </div>
-        </div>
-      </main>
-    </div>
+    <section className="tool-page grid min-h-[var(--tool-content-height)] items-start gap-4 p-3 sm:p-4 lg:grid-cols-2">
+      <InputPanel
+        input={input}
+        currentTime={currentTime}
+        timezone={timezone}
+        localTimezone={localTimezone}
+        unit={unit}
+        error={error}
+        onInputChange={setInput}
+        onUnitChange={setUnit}
+        onTimezoneChange={setStoredTz}
+        onUseCurrentTime={handleUseCurrentTime}
+        onDatePickerChange={handleDatePickerChange}
+      />
+      <ResultsPanel conversions={conversions} timezone={timezone} />
+    </section>
   );
 }

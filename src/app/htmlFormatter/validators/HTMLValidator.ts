@@ -1,4 +1,5 @@
-import { HTMLToken, TokenType, TagDisplayType } from '../models/HTMLToken';
+import { HTMLToken, TokenType } from '../models/HTMLToken';
+import { readAttributes } from '../parsers/HTMLTokenizer';
 
 /**
  * Validation error model
@@ -56,6 +57,10 @@ export class HTMLValidator {
     this.errors = [];
     this.warnings = [];
     this.info = [];
+  }
+
+  private attributesOf(token: HTMLToken): Map<string, string> {
+    return readAttributes(token.content, token.tagName!.length + 1).attributes;
   }
 
   /**
@@ -119,7 +124,7 @@ export class HTMLValidator {
       if (token.type === TokenType.TAG_OPEN && token.tagName) {
         // Check if this tag is invalid inside current parent
         const parent = tagStack[tagStack.length - 1];
-        if (parent && invalidNesting[parent]?.includes(token.tagName)) {
+        if (parent && Object.hasOwn(invalidNesting, parent) && invalidNesting[parent].includes(token.tagName)) {
           this.errors.push({
             type: 'error',
             message: `Invalid nesting: <${token.tagName}> cannot be inside <${parent}>`,
@@ -163,12 +168,13 @@ export class HTMLValidator {
     };
 
     tokens.forEach((token) => {
-      if (token.type === TokenType.TAG_OPEN && token.tagName) {
-        const requirements = requiredAttrs[token.tagName];
-        if (requirements) {
-          const attributes = token.attributes?.toLowerCase() || '';
+      // <img> and <input> are void elements, so they arrive as TAG_SELF_CLOSING
+      if ((token.type === TokenType.TAG_OPEN || token.type === TokenType.TAG_SELF_CLOSING) && token.tagName) {
+        if (Object.hasOwn(requiredAttrs, token.tagName)) {
+          const requirements = requiredAttrs[token.tagName];
+          const attributes = this.attributesOf(token);
           requirements.attrs.forEach((attr) => {
-            if (!attributes.includes(`${attr}=`)) {
+            if (!attributes.has(attr)) {
               this.warnings.push({
                 type: 'warning',
                 message: `<${token.tagName}> missing ${attr} attribute`,
@@ -207,7 +213,7 @@ export class HTMLValidator {
       if (
         (token.type === TokenType.TAG_OPEN || token.type === TokenType.TAG_CLOSE) &&
         token.tagName &&
-        deprecatedTags[token.tagName]
+        Object.hasOwn(deprecatedTags, token.tagName)
       ) {
         this.warnings.push({
           type: 'warning',
@@ -224,8 +230,6 @@ export class HTMLValidator {
    */
   private validateAccessibility(tokens: HTMLToken[]): void {
     let hasHtmlLang = false;
-    let hasMainLandmark = false;
-    let headingLevel = 0;
     const headingSequence: number[] = [];
 
     tokens.forEach((token) => {
@@ -233,11 +237,6 @@ export class HTMLValidator {
         // Check for lang attribute on html tag
         if (token.tagName === 'html' && token.attributes?.includes('lang')) {
           hasHtmlLang = true;
-        }
-
-        // Check for main landmark
-        if (token.tagName === 'main') {
-          hasMainLandmark = true;
         }
 
         // Check heading hierarchy
@@ -292,13 +291,18 @@ export class HTMLValidator {
     let h1Count = 0;
 
     tokens.forEach((token) => {
+      // <meta> is a void element, so it never arrives as TAG_OPEN
+      if (
+        token.type === TokenType.TAG_SELF_CLOSING &&
+        token.tagName === 'meta' &&
+        this.attributesOf(token).get('name')?.trim().toLowerCase() === 'description'
+      ) {
+        hasMetaDescription = true;
+      }
+
       if (token.type === TokenType.TAG_OPEN && token.tagName) {
         if (token.tagName === 'title') {
           hasTitle = true;
-        }
-
-        if (token.tagName === 'meta' && token.attributes?.includes('name="description"')) {
-          hasMetaDescription = true;
         }
 
         if (token.tagName === 'h1') {

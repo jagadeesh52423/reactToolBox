@@ -55,103 +55,63 @@ export const useHTMLFormatter = (defaultHTML: string = '') => {
     }
   }, [formattedHTML, formattingService]);
 
-  // Format HTML
-  const formatHTML = useCallback(() => {
-    try {
-      setError('');
-
-      // First validate
-      const validation = formattingService.validateHTML(inputHTML);
-      setValidationResult(validation);
-
-      // Then format
-      const result = formattingService.formatAndHighlight(inputHTML, formatOptions);
-      setFormattedHTML(result.formatted);
-      setHighlightedHTML(result.highlighted);
-      setShowOutput(true);
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';
-      setError(errorMessage);
-      setShowOutput(false);
-      setFormattedHTML('');
-      setHighlightedHTML('');
-      setValidationResult(null);
-    }
-  }, [inputHTML, formatOptions, formattingService]);
-
-  // Validate HTML only (without formatting)
-  const validateHTMLOnly = useCallback(() => {
-    try {
-      const validation = formattingService.validateHTML(inputHTML);
-      setValidationResult(validation);
-      return validation;
-    } catch {
-      const errorResult: ValidationResult = {
-        valid: false,
-        errors: [{ type: 'error', message: 'Failed to validate HTML' }],
-        warnings: [],
-        info: [],
-      };
-      setValidationResult(errorResult);
-      return errorResult;
-    }
-  }, [inputHTML, formattingService]);
-
-  // Copy to clipboard
-  const copyToClipboard = useCallback(async (): Promise<boolean> => {
-    try {
-      await navigator.clipboard.writeText(formattedHTML);
-      return true;
-    } catch (error) {
-      console.error('Failed to copy to clipboard:', error);
-      return false;
-    }
-  }, [formattedHTML]);
-
-  // Clear input
-  const clearInput = useCallback(() => {
-    setInputHTML('');
+  const clearResult = useCallback(() => {
     setFormattedHTML('');
     setHighlightedHTML('');
     setError('');
     setShowOutput(false);
     setValidationResult(null);
-    setCurrentFilename('');
   }, []);
 
-  // Update input
+  const formatHTML = useCallback((): boolean => {
+    clearResult();
+    try {
+      const validation = formattingService.validateHTML(inputHTML);
+      const result = formattingService.formatAndHighlight(inputHTML, formatOptions);
+      setFormattedHTML(result.formatted);
+      setHighlightedHTML(result.highlighted);
+      setValidationResult(validation);
+      setShowOutput(true);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unknown formatting error');
+      return false;
+    }
+  }, [clearResult, inputHTML, formatOptions, formattingService]);
+
   const updateInput = useCallback((html: string) => {
     setInputHTML(html);
-    setError(''); // Clear error when input changes
-  }, []);
+    clearResult();
+  }, [setInputHTML, clearResult]);
 
-  // Load file
+  const clearInput = useCallback(() => {
+    updateInput('');
+    setCurrentFilename('');
+  }, [updateInput]);
+
   const loadFile = useCallback((content: string, filename: string) => {
-    setInputHTML(content);
+    updateInput(content);
     setCurrentFilename(filename);
-    setError('');
-    setShowOutput(false);
-    setValidationResult(null);
-  }, []);
+  }, [updateInput]);
 
-  // Download formatted HTML
   const downloadFormattedHTML = useCallback(() => {
-    if (!formattedHTML) return;
+    if (!showOutput || !formattedHTML) return false;
 
     const filename = currentFilename
       ? currentFilename.replace(/\.html?$/i, '-formatted.html')
       : generateFilename('formatted-html');
 
     downloadFile(formattedHTML, filename, 'text/html');
-  }, [formattedHTML, currentFilename]);
+    return true;
+  }, [formattedHTML, currentFilename, showOutput]);
 
-  // Update indent size
   const updateIndentSize = useCallback((size: number) => {
+    if (size === indentSize) return;
     setIndentSize(size);
-  }, []);
+    clearResult();
+  }, [indentSize, clearResult]);
 
   return {
-    // State
     inputHTML,
     formattedHTML,
     highlightedHTML,
@@ -162,13 +122,9 @@ export const useHTMLFormatter = (defaultHTML: string = '') => {
     outputStats,
     validationResult,
     currentFilename,
-
-    // Actions
     updateInput,
     updateIndentSize,
     formatHTML,
-    validateHTMLOnly,
-    copyToClipboard,
     clearInput,
     loadFile,
     downloadFormattedHTML,

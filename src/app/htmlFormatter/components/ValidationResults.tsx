@@ -8,6 +8,18 @@ interface ValidationResultsProps {
   onClose: () => void;
 }
 
+// Rendering every message of a large broken file would freeze the page
+const MAX_SHOWN = 100;
+
+function HiddenCount({ total }: { total: number }) {
+  if (total <= MAX_SHOWN) return null;
+  return (
+    <p className="text-sm text-gray-600 dark:text-slate-400">
+      Showing the first {MAX_SHOWN} of {total}.
+    </p>
+  );
+}
+
 /**
  * ValidationResults Component - Professional Redesign
  *
@@ -27,18 +39,20 @@ export const ValidationResults: React.FC<ValidationResultsProps> = ({
 
   if (totalIssues === 0) {
     return (
-      <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-300/50 dark:border-emerald-500/30 rounded-xl p-4 flex items-center justify-between">
+      <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-300/50 dark:border-emerald-500/30 rounded-xl p-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-3">
           <div className="p-2 rounded-lg bg-emerald-100 dark:bg-emerald-500/20">
             <CheckCircleIcon size={20} className="text-emerald-600 dark:text-emerald-400" />
           </div>
           <span className="text-emerald-800 dark:text-emerald-300 font-medium">
-            No issues found - HTML is valid!
+            HTML validation found no issues.
           </span>
         </div>
         <button
+          type="button"
+          aria-label="Hide validation"
           onClick={onClose}
-          className="p-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-colors"
+          className="tool-secondary"
         >
           <XIcon size={18} />
         </button>
@@ -51,13 +65,13 @@ export const ValidationResults: React.FC<ValidationResultsProps> = ({
   };
 
   return (
-    <div className="bg-white dark:bg-slate-800/50 border border-gray-200/50 dark:border-slate-700/50 rounded-xl overflow-hidden shadow-lg">
+    <div className="tool-panel shrink-0 overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 bg-gray-50 dark:bg-slate-800 border-b border-gray-200/50 dark:border-slate-700/50">
+      <div className="tool-toolbar justify-between">
         <div className="flex items-center gap-3">
           <InfoIcon size={18} className="text-blue-500 dark:text-blue-400" />
           <span className="font-medium text-gray-900 dark:text-slate-200">
-            Validation Results: {totalIssues} issue{totalIssues !== 1 ? 's' : ''} found
+            Validation · {totalIssues} issue{totalIssues !== 1 ? 's' : ''} found
           </span>
         </div>
         <div className="flex items-center gap-4">
@@ -82,8 +96,10 @@ export const ValidationResults: React.FC<ValidationResultsProps> = ({
             )}
           </div>
           <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-gray-400 dark:text-slate-500 hover:text-gray-600 dark:hover:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors"
+            type="button"
+          aria-label="Hide validation"
+          onClick={onClose}
+            className="tool-secondary"
           >
             <XIcon size={18} />
           </button>
@@ -95,6 +111,8 @@ export const ValidationResults: React.FC<ValidationResultsProps> = ({
         {errors.length > 0 && (
           <div className="border-b border-gray-200/50 dark:border-slate-700/50 last:border-b-0">
             <button
+              type="button"
+              aria-expanded={expandedSection === 'errors'}
               onClick={() => toggleSection('errors')}
               className="w-full bg-red-50/50 dark:bg-red-900/10 hover:bg-red-100/50 dark:hover:bg-red-900/20 px-4 py-3 flex justify-between items-center transition-colors"
             >
@@ -110,9 +128,9 @@ export const ValidationResults: React.FC<ValidationResultsProps> = ({
             </button>
             {expandedSection === 'errors' && (
               <div className="bg-white dark:bg-slate-800/30 p-4 space-y-3">
-                {errors.map((error, index) => (
+                {errors.slice(0, MAX_SHOWN).map((error, index) => (
                   <div key={index} className="border-l-4 border-red-500 dark:border-red-400 pl-3 py-1">
-                    <div className="font-medium text-red-800 dark:text-red-300">{error.message}</div>
+                    <div className="break-words font-medium text-red-800 dark:text-red-300">{error.message}</div>
                     {error.suggestion && (
                       <div className="text-sm text-gray-600 dark:text-slate-400 mt-1 flex items-start gap-1">
                         <span className="text-amber-500 dark:text-amber-400">Tip:</span>
@@ -121,6 +139,7 @@ export const ValidationResults: React.FC<ValidationResultsProps> = ({
                     )}
                   </div>
                 ))}
+                <HiddenCount total={errors.length} />
               </div>
             )}
           </div>
@@ -130,6 +149,8 @@ export const ValidationResults: React.FC<ValidationResultsProps> = ({
         {warnings.length > 0 && (
           <div className="border-b border-gray-200/50 dark:border-slate-700/50 last:border-b-0">
             <button
+              type="button"
+              aria-expanded={expandedSection === 'warnings'}
               onClick={() => toggleSection('warnings')}
               className="w-full bg-amber-50/50 dark:bg-amber-900/10 hover:bg-amber-100/50 dark:hover:bg-amber-900/20 px-4 py-3 flex justify-between items-center transition-colors"
             >
@@ -145,9 +166,9 @@ export const ValidationResults: React.FC<ValidationResultsProps> = ({
             </button>
             {expandedSection === 'warnings' && (
               <div className="bg-white dark:bg-slate-800/30 p-4 space-y-3">
-                {warnings.map((warning, index) => (
+                {warnings.slice(0, MAX_SHOWN).map((warning, index) => (
                   <div key={index} className="border-l-4 border-amber-500 dark:border-amber-400 pl-3 py-1">
-                    <div className="font-medium text-amber-800 dark:text-amber-300">{warning.message}</div>
+                    <div className="break-words font-medium text-amber-800 dark:text-amber-300">{warning.message}</div>
                     {warning.suggestion && (
                       <div className="text-sm text-gray-600 dark:text-slate-400 mt-1 flex items-start gap-1">
                         <span className="text-amber-500 dark:text-amber-400">Tip:</span>
@@ -156,6 +177,7 @@ export const ValidationResults: React.FC<ValidationResultsProps> = ({
                     )}
                   </div>
                 ))}
+                <HiddenCount total={warnings.length} />
               </div>
             )}
           </div>
@@ -165,6 +187,8 @@ export const ValidationResults: React.FC<ValidationResultsProps> = ({
         {info.length > 0 && (
           <div className="border-b border-gray-200/50 dark:border-slate-700/50 last:border-b-0">
             <button
+              type="button"
+              aria-expanded={expandedSection === 'info'}
               onClick={() => toggleSection('info')}
               className="w-full bg-blue-50/50 dark:bg-blue-900/10 hover:bg-blue-100/50 dark:hover:bg-blue-900/20 px-4 py-3 flex justify-between items-center transition-colors"
             >
@@ -180,9 +204,9 @@ export const ValidationResults: React.FC<ValidationResultsProps> = ({
             </button>
             {expandedSection === 'info' && (
               <div className="bg-white dark:bg-slate-800/30 p-4 space-y-3">
-                {info.map((item, index) => (
+                {info.slice(0, MAX_SHOWN).map((item, index) => (
                   <div key={index} className="border-l-4 border-blue-500 dark:border-blue-400 pl-3 py-1">
-                    <div className="font-medium text-blue-800 dark:text-blue-300">{item.message}</div>
+                    <div className="break-words font-medium text-blue-800 dark:text-blue-300">{item.message}</div>
                     {item.suggestion && (
                       <div className="text-sm text-gray-600 dark:text-slate-400 mt-1 flex items-start gap-1">
                         <span className="text-amber-500 dark:text-amber-400">Tip:</span>
@@ -191,6 +215,7 @@ export const ValidationResults: React.FC<ValidationResultsProps> = ({
                     )}
                   </div>
                 ))}
+                <HiddenCount total={info.length} />
               </div>
             )}
           </div>

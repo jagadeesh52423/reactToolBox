@@ -1,11 +1,14 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
+import ToastNotification from '@/components/common/ToastNotification';
+import { useToast } from '@/hooks/useToast';
 import ControlBar from './ControlBar';
 import InputPanel from './InputPanel';
 import OutputPanel from './OutputPanel';
+import { decodeBase64Text, encodeBase64Text, isBase64Text } from '../utils/base64Text';
 
 /**
  * Base64Tool Component
@@ -22,7 +25,6 @@ export default function Base64Tool() {
     const [storedMode, setStoredMode] = useLocalStorage<'encode' | 'decode'>('reactToolBox_base64_mode', 'encode');
 
     const [input, setInputRaw] = useState<string>(urlInput || '');
-    const [output, setOutput] = useState<string>('');
     const [mode, setModeRaw] = useState<'encode' | 'decode'>(
         urlMode === 'encode' || urlMode === 'decode' ? urlMode : 'encode'
     );
@@ -47,177 +49,147 @@ export default function Base64Tool() {
         setModeRaw(value);
         setStoredMode(value);
     }, [setStoredMode]);
-    const [autoDetect, setAutoDetect] = useState<boolean>(urlInput ? false : true);
-    const [error, setError] = useState<string | null>(null);
-    const [fileName, setFileName] = useState<string | null>(null);
-    const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+    const [autoDetect, setAutoDetect] = useState(!urlInput);
+    const [reuseSnapshot, setReuseSnapshot] = useState<{
+        input: string;
+        mode: 'encode' | 'decode';
+        autoDetect: boolean;
+    } | null>(null);
+    const [uploadedFile, setUploadedFile] = useState<{ name: string; encoded: string } | null>(null);
+    const fileReaderRef = useRef<FileReader | null>(null);
+    const { toast, showToast, clearToast } = useToast();
+    const detectedMode = useMemo(() => {
+        if (uploadedFile || !autoDetect || !input) return mode;
+        return isBase64Text(input.trim()) ? 'decode' : 'encode';
+    }, [uploadedFile, autoDetect, input, mode]);
 
-    const showToast = useCallback((message: string, type: 'success' | 'error') => {
-        setToast({ message, type });
-        setTimeout(() => setToast(null), 2000);
-    }, []);
+    useEffect(() => () => fileReaderRef.current?.abort(), []);
+    useEffect(() => {
+        if (detectedMode !== mode) setMode(detectedMode);
+    }, [detectedMode, mode, setMode]);
 
-    const encodeText = useCallback((text: string): string => {
-        return btoa(unescape(encodeURIComponent(text)));
-    }, []);
+    const { output, error } = useMemo(() => {
+        const text = uploadedFile?.encoded ?? input;
+        if (uploadedFile && detectedMode === 'encode') return { output: text, error: null };
+        if (!text || (detectedMode === 'decode' && !text.trim())) return { output: '', error: null };
 
-    const decodeText = useCallback((text: string): string => {
-        return decodeURIComponent(escape(atob(text)));
-    }, []);
+        try {
+            const output = detectedMode === 'encode' ? encodeBase64Text(text) : decodeBase64Text(text);
+            return { output, error: null };
+        } catch {
+            return {
+                output: '',
+                error: detectedMode === 'decode'
+                    ? 'Invalid Base64 input. The text could not be decoded.'
+                    : 'Failed to encode the input text.',
+            };
+        }
+    }, [input, uploadedFile, detectedMode]);
 
-    const isValidBase64 = useCallback((text: string): boolean => {
-        const trimmed = text.trim();
-        if (trimmed.length === 0) return false;
-        return /^[A-Za-z0-9+/=]+$/.test(trimmed);
-    }, []);
+    const handleModeChange = (newMode: 'encode' | 'decode') => {
+        fileReaderRef.current?.abort();
+        setReuseSnapshot(null);
+        setAutoDetect(false);
+        setMode(newMode);
+    };
 
-    const processInput = useCallback((text: string, currentMode: 'encode' | 'decode') => {
-        if (text.trim().length === 0) {
-            setOutput('');
-            setError(null);
+    const handleInputChange = (value: string) => {
+        fileReaderRef.current?.abort();
+        setReuseSnapshot(null);
+        if (uploadedFile && detectedMode === 'decode') {
+            setUploadedFile({ ...uploadedFile, encoded: value });
             return;
         }
 
-        try {
-            if (currentMode === 'encode') {
-                setOutput(encodeText(text));
-                setError(null);
-            } else {
-                setOutput(decodeText(text));
-                setError(null);
-            }
-        } catch {
-            setError(
-                currentMode === 'decode'
-                    ? 'Invalid Base64 input. The text could not be decoded.'
-                    : 'Failed to encode the input text.'
-            );
-            setOutput('');
-        }
-    }, [encodeText, decodeText]);
-
-    // Auto-detect mode and process input whenever input changes
-    useEffect(() => {
-        let detectedMode = mode;
-
-        if (autoDetect && input.trim().length > 0) {
-            if (isValidBase64(input.trim())) {
-                try {
-                    atob(input.trim());
-                    detectedMode = 'decode';
-                } catch {
-                    detectedMode = 'encode';
-                }
-            } else {
-                detectedMode = 'encode';
-            }
-            if (detectedMode !== mode) {
-                setMode(detectedMode);
-            }
-        }
-
-        processInput(input, detectedMode);
-    }, [input, autoDetect, isValidBase64, processInput, mode]);
-
-    // Reprocess when mode changes manually
-    const handleModeChange = useCallback((newMode: 'encode' | 'decode') => {
-        setAutoDetect(false);
-        setMode(newMode);
-        processInput(input, newMode);
-    }, [input, processInput]);
-
-    const handleInputChange = useCallback((value: string) => {
         setInput(value);
-        setFileName(null);
-    }, []);
+        setUploadedFile(null);
+    };
 
-    const handleFileUpload = useCallback((file: File) => {
+    const handleFileUpload = (file: File) => {
+        fileReaderRef.current?.abort();
         const reader = new FileReader();
+        fileReaderRef.current = reader;
         reader.onload = () => {
-            const result = reader.result as string;
-            // Strip the data:...;base64, prefix
-            const base64Content = result.split(',')[1] || '';
-            setInput(base64Content);
-            setFileName(file.name);
-            setMode('decode');
+            if (fileReaderRef.current !== reader) return;
+            fileReaderRef.current = null;
+            const dataUrl = String(reader.result);
+            const encoded = dataUrl.slice(dataUrl.indexOf(',') + 1);
+            setReuseSnapshot(null);
+            setUploadedFile({ name: file.name, encoded });
+            setMode('encode');
             setAutoDetect(false);
-            setOutput(base64Content);
-            setError(null);
         };
         reader.onerror = () => {
+            if (fileReaderRef.current !== reader) return;
+            fileReaderRef.current = null;
             showToast('Failed to read file', 'error');
         };
+        reader.onabort = () => {
+            if (fileReaderRef.current === reader) fileReaderRef.current = null;
+        };
         reader.readAsDataURL(file);
-    }, [showToast]);
+    };
 
-    const handleCopyOutput = useCallback(async () => {
-        if (!output) return;
-        try {
-            await navigator.clipboard.writeText(output);
-            showToast('Copied to clipboard', 'success');
-        } catch {
-            showToast('Failed to copy to clipboard', 'error');
-        }
-    }, [output, showToast]);
+    const handleReuse = () => {
+        if (uploadedFile || error || !output) return;
+        fileReaderRef.current?.abort();
+        setReuseSnapshot({ input, mode: detectedMode, autoDetect });
+        setAutoDetect(false);
+        setMode(detectedMode === 'encode' ? 'decode' : 'encode');
+        setInput(output);
+    };
 
-    const handleClear = useCallback(() => {
+    const handleUndoReuse = () => {
+        if (!reuseSnapshot) return;
+        fileReaderRef.current?.abort();
+        setInput(reuseSnapshot.input);
+        setMode(reuseSnapshot.mode);
+        setAutoDetect(reuseSnapshot.autoDetect);
+        setReuseSnapshot(null);
+        showToast('Previous input and mode restored');
+    };
+
+    const handleClear = () => {
+        fileReaderRef.current?.abort();
+        setReuseSnapshot(null);
         setInput('');
-        setOutput('');
-        setError(null);
-        setFileName(null);
+        setUploadedFile(null);
         setMode('encode');
         setAutoDetect(true);
-    }, []);
+        clearToast();
+    };
 
     return (
-        <div className="h-[var(--tool-content-height)] flex flex-col bg-gradient-to-br from-gray-50 via-gray-100 to-gray-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-            {/* Control Bar */}
+        <section className="tool-page flex min-h-[var(--tool-content-height)] min-w-0 flex-col gap-4 p-3 sm:p-4 lg:h-[var(--tool-content-height)]">
             <ControlBar
-                mode={mode}
+                mode={detectedMode}
                 autoDetect={autoDetect}
-                fileName={fileName}
+                fileMode={Boolean(uploadedFile)}
                 onModeChange={handleModeChange}
-                onAutoDetectToggle={() => setAutoDetect((prev) => !prev)}
+                onAutoDetectToggle={() => {
+                    setReuseSnapshot(null);
+                    setAutoDetect((previous) => !previous);
+                }}
                 onFileUpload={handleFileUpload}
                 onClear={handleClear}
             />
-
-            {/* Main Content */}
-            <main className="flex-1 p-6 overflow-hidden min-h-0">
-                <div className="w-full h-full">
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-full">
-                        {/* Left Panel - Input */}
-                        <InputPanel
-                            input={input}
-                            fileName={fileName}
-                            mode={mode}
-                            onInputChange={handleInputChange}
-                        />
-
-                        {/* Right Panel - Output */}
-                        <OutputPanel
-                            output={output}
-                            error={error}
-                            mode={mode}
-                            onCopy={handleCopyOutput}
-                        />
-                    </div>
-                </div>
-            </main>
-
-            {/* Toast Notification */}
-            {toast && (
-                <div
-                    className={`fixed bottom-6 right-6 px-4 py-3 rounded-lg shadow-lg text-sm font-medium z-50 transition-all ${
-                        toast.type === 'success'
-                            ? 'bg-green-500 text-white'
-                            : 'bg-red-500 text-white'
-                    }`}
-                    role="alert"
-                >
-                    {toast.message}
-                </div>
-            )}
-        </div>
+            <div className="grid min-h-0 min-w-0 flex-1 gap-4 lg:grid-cols-2 lg:grid-rows-1">
+                <InputPanel
+                    input={uploadedFile ? (detectedMode === 'decode' ? uploadedFile.encoded : '') : input}
+                    fileName={uploadedFile?.name ?? null}
+                    mode={detectedMode}
+                    onInputChange={handleInputChange}
+                />
+                <OutputPanel
+                    output={output}
+                    error={error}
+                    mode={detectedMode}
+                    canReuse={!uploadedFile && !error && Boolean(output)}
+                    onReuse={handleReuse}
+                    onUndoReuse={reuseSnapshot ? handleUndoReuse : undefined}
+                />
+            </div>
+            <ToastNotification toast={toast} onClose={clearToast} />
+        </section>
     );
 }

@@ -1,94 +1,71 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import ToolsNavigation, { tools } from './ToolsNavigation';
-import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
+import { useLocalStorage } from '@/hooks/useLocalStorage';
+import { getFavoriteToolPaths, tools } from '@/lib/tools';
+import { ThemeToggle } from './ThemeToggle';
+import ToolsNavigation, { Favorites, FavoriteButton, ToolSwitcher } from './ToolsNavigation';
 
-interface LayoutWrapperProps {
-  children: React.ReactNode;
-}
-
-const LayoutWrapper: React.FC<LayoutWrapperProps> = ({ children }) => {
+export default function LayoutWrapper({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isHomePage = pathname === '/';
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [isMobileOpen, setIsMobileOpen] = useState(false);
-  const navigationRef = useRef<HTMLElement>(null);
-  const mobileToggleRef = useRef<HTMLButtonElement>(null);
-  const currentTool = tools.find((tool) => tool.path === pathname);
-
-  useEffect(() => {
-    try {
-      setIsSidebarCollapsed(localStorage.getItem('sidebarCollapsed') === 'true');
-    } catch { /* Navigation still works when storage is unavailable. */ }
-  }, []);
-
-  useEffect(() => { setIsMobileOpen(false); }, [pathname]);
-
-  const focusSearch = useCallback(() => {
-    if (isHomePage) return;
-    if (window.matchMedia('(min-width: 1024px)').matches) {
-      setIsSidebarCollapsed(false);
-    } else {
-      setIsMobileOpen(true);
-    }
-    requestAnimationFrame(() => navigationRef.current?.querySelector('input')?.focus());
-  }, [isHomePage]);
-
-  useKeyboardShortcut('k', focusSearch, { ctrl: true });
-
-  const toggleSidebar = () => {
-    const next = !isSidebarCollapsed;
-    setIsSidebarCollapsed(next);
-    try { localStorage.setItem('sidebarCollapsed', String(next)); } catch { /* Optional preference. */ }
-  };
+  const tool = tools.find(t => t.path === pathname);
+  const [collapsed, setCollapsed] = useLocalStorage('sidebarCollapsed', false);
+  const [saved, setSaved] = useLocalStorage<string[]>('reactToolBox_favorites', []);
+  const paths = getFavoriteToolPaths(saved);
+  function toggle(path: string) {
+    setSaved(previous => {
+      const favorites = getFavoriteToolPaths(previous);
+      return favorites.includes(path) ? favorites.filter(favorite => favorite !== path) : [...favorites, path];
+    });
+  }
 
   return (
-    <>
-      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-blue-600 focus:px-4 focus:py-3 focus:text-white">
-        Skip to content
-      </a>
-      <div className="flex w-full flex-col lg:flex-row">
-        {!isHomePage && (
-          <>
-            <div className="flex items-center justify-between gap-3 border-b border-gray-200 bg-gray-50 px-4 py-3 dark:border-gray-800 dark:bg-gray-900 lg:hidden">
-              <span className="truncate text-sm font-medium">{currentTool?.name ?? 'Developer tools'}</span>
-              <button ref={mobileToggleRef} type="button" aria-expanded={isMobileOpen} aria-controls="tool-navigation" onClick={() => setIsMobileOpen(!isMobileOpen)} className="min-h-11 shrink-0 rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium dark:border-gray-700 dark:bg-gray-800">
-                {isMobileOpen ? 'Close tools' : 'Browse tools'} <span aria-hidden="true">{isMobileOpen ? '▴' : '▾'}</span>
-              </button>
-            </div>
-            <aside
-              id="tool-navigation"
-              ref={navigationRef}
-              aria-label="Tool navigation"
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && isMobileOpen) {
-                  setIsMobileOpen(false);
-                  mobileToggleRef.current?.focus();
-                }
-              }}
-              className={`${isMobileOpen ? 'block' : 'hidden'} ${isSidebarCollapsed ? 'lg:hidden' : 'lg:block'} shrink-0 border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-gray-900 lg:w-60 lg:border-b-0 lg:border-r`}
+    <Favorites.Provider value={{ paths, toggle }}>
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-blue-600 focus:px-4 focus:py-3 focus:text-white">Skip to content</a>
+      <header className={`sticky top-0 z-50 border-b border-slate-200 bg-white text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 ${tool ? 'h-[var(--tool-header-height)]' : 'h-16'}`}>
+        <div className="flex h-16 items-center gap-1 px-2 sm:gap-2 sm:px-4">
+          {tool && (
+            <button
+              type="button"
+              onClick={() => setCollapsed(!collapsed)}
+              aria-expanded={!collapsed}
+              aria-controls="tool-navigation"
+              aria-label={collapsed ? 'Show tool sidebar' : 'Hide tool sidebar'}
+              title={collapsed ? 'Show tool sidebar' : 'Hide tool sidebar'}
+              className="hidden size-11 shrink-0 place-items-center rounded-lg hover:bg-slate-100 lg:grid dark:hover:bg-slate-800"
             >
-              <div className="max-h-[65dvh] overflow-y-auto lg:sticky lg:top-24 lg:max-h-[calc(100dvh-6rem)]">
-                <ToolsNavigation onNavigate={() => setIsMobileOpen(false)} />
-              </div>
-            </aside>
-          </>
-        )}
-        <div className="min-w-0 flex-1">
-          {!isHomePage && (
-            <div className="hidden border-b border-gray-200 px-4 py-2 dark:border-gray-800 lg:flex">
-              <button type="button" onClick={toggleSidebar} aria-expanded={!isSidebarCollapsed} aria-controls="tool-navigation" className="rounded-md px-3 py-2 text-sm text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800">
-                {isSidebarCollapsed ? 'Show tools' : 'Hide tools'} <span className="ml-2 text-xs text-gray-500 dark:text-gray-400">Ctrl / ⌘ K to search</span>
-              </button>
-            </div>
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" fill="none" strokeWidth="1.8"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16"/></svg>
+            </button>
           )}
-          <main id="main-content" tabIndex={-1} className="min-w-0 focus:outline-none">{children}</main>
+          <nav aria-label={tool ? 'Breadcrumb' : 'Home'} className="flex min-w-0 items-center gap-3">
+            <Link href="/" aria-label="React Toolbox home" className="flex min-h-11 min-w-11 shrink-0 items-center gap-2 rounded-lg px-1 text-sm font-semibold tracking-tight">
+              <span aria-hidden="true" className="grid size-9 place-items-center rounded-lg bg-blue-700 font-mono text-base text-white">&lt;/&gt;</span>
+              <span className="hidden sm:inline">React Toolbox</span>
+            </Link>
+            {tool && (
+              <div className="absolute inset-x-0 top-16 flex h-[37px] min-w-0 items-center gap-2 border-t border-slate-200 px-3 text-sm dark:border-slate-800 md:static md:h-auto md:border-l md:border-t-0 md:px-3">
+                <Link href="/" className="inline-flex h-full shrink-0 items-center text-slate-600 hover:underline md:hidden dark:text-slate-300">Tools</Link>
+                <span aria-hidden="true" className="text-slate-500 md:hidden dark:text-slate-400">/</span>
+                <h1 id="tool-title" className="min-w-0 font-semibold" aria-current="page">{tool.name}</h1>
+              </div>
+            )}
+          </nav>
+          <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+            {tool && <FavoriteButton tool={tool} />}
+            <ToolSwitcher />
+            <ThemeToggle />
+          </div>
         </div>
+      </header>
+      <div className="flex w-full flex-1">
+        {tool && <aside id="tool-navigation" className={'hidden w-56 shrink-0 border-r border-slate-200 bg-white dark:bg-slate-900 dark:border-slate-800 ' + (collapsed ? '' : 'lg:block')}>
+          <div className="sticky top-16 max-h-[calc(100dvh-4rem)] overflow-y-auto custom-scrollbar"><ToolsNavigation/></div>
+        </aside>}
+        <main id="main-content" aria-labelledby={tool ? 'tool-title' : undefined} tabIndex={-1} className="min-w-0 flex-1 scroll-mt-[var(--tool-header-height)] focus:outline-none">
+          {children}
+        </main>
       </div>
-    </>
+    </Favorites.Provider>
   );
-};
-
-export default LayoutWrapper;
+}

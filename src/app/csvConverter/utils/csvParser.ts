@@ -1,144 +1,118 @@
-/**
- * CSV Parser
- *
- * Parses CSV text into structured data and serializes structured data back to CSV.
- * Handles quoted fields, escaped quotes, and configurable delimiters.
- */
+import { formatCell, getCell, type DataRow, type ParsedData } from './parsedData';
 
-export interface ParsedData {
-  headers: string[];
-  rows: Record<string, string>[];
+export type { ParsedData } from './parsedData';
+
+interface CsvRecord {
+  line: number;
+  fields: string[];
 }
 
-/**
- * Parse a single CSV line respecting quoted fields.
- * Fields may contain the delimiter, newlines, or escaped quotes ("").
- */
-function parseCSVLine(line: string, delimiter: string): string[] {
-  const fields: string[] = [];
-  let current = '';
-  let inQuotes = false;
-  let i = 0;
+function* readRecords(text: string, delimiter: string): Generator<CsvRecord> {
+  let state: 'unquoted' | 'quoted' | 'closed' = 'unquoted';
+  let fields: string[] = [];
+  let field = '';
+  let line = 1;
+  let recordLine = 1;
 
-  while (i < line.length) {
-    const char = line[i];
+  const finishField = () => {
+    fields.push(state === 'closed' ? field : field.trim());
+    field = '';
+    state = 'unquoted';
+  };
 
-    if (inQuotes) {
-      if (char === '"') {
-        if (i + 1 < line.length && line[i + 1] === '"') {
-          current += '"';
-          i += 2;
-          continue;
-        } else {
-          inQuotes = false;
-          i++;
-          continue;
-        }
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    const newline = char === '\n' || char === '\r';
+
+    if (state === 'quoted') {
+      if (char === '"' && text[index + 1] === '"') {
+        field += '"';
+        index++;
+      } else if (char === '"') {
+        state = 'closed';
       } else {
-        current += char;
-        i++;
+        field += char;
+        if (newline && (char !== '\r' || text[index + 1] !== '\n')) line++;
       }
+      continue;
+    }
+
+    if (char === delimiter) {
+      finishField();
+    } else if (newline) {
+      if (fields.length > 0 || field.trim() || state === 'closed') {
+        finishField();
+        yield { line: recordLine, fields };
+      }
+      field = '';
+      fields = [];
+      if (char === '\r' && text[index + 1] === '\n') index++;
+      line++;
+      recordLine = line;
+    } else if (state === 'closed') {
+      throw new Error(`CSV line ${line}, column ${fields.length + 1} has text after a closing quote. Add a delimiter or escape the quote with "".`);
+    } else if (char === '"') {
+      if (field.length > 0) {
+        throw new Error(`CSV line ${line}, column ${fields.length + 1} has a quote in an unquoted field. Quote the entire field and write embedded quotes as "".`);
+      }
+      state = 'quoted';
     } else {
-      if (char === '"') {
-        inQuotes = true;
-        i++;
-      } else if (char === delimiter) {
-        fields.push(current);
-        current = '';
-        i++;
-      } else {
-        current += char;
-        i++;
-      }
+      field += char;
     }
   }
 
-  fields.push(current);
-  return fields;
+  if (state === 'quoted') {
+    throw new Error(`CSV record starting on line ${recordLine}, column ${fields.length + 1} has an unclosed quote. Add a closing double quote.`);
+  }
+  if (fields.length > 0 || field.trim() || state === 'closed') {
+    finishField();
+    yield { line: recordLine, fields };
+  }
 }
 
-/**
- * Split CSV text into logical lines, accounting for quoted fields
- * that may span multiple lines.
- */
-function splitCSVLines(text: string): string[] {
-  const lines: string[] = [];
-  let current = '';
-  let inQuotes = false;
+export function parseCSV(text: string, delimiter = ','): ParsedData {
+  const records = readRecords(text.replace(/^\uFEFF/, ''), delimiter);
+  const first = records.next();
+  if (first.done) return { headers: [], rows: [] };
 
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-
-    if (char === '"') {
-      inQuotes = !inQuotes;
-      current += char;
-    } else if ((char === '\n' || char === '\r') && !inQuotes) {
-      if (char === '\r' && i + 1 < text.length && text[i + 1] === '\n') {
-        i++;
-      }
-      if (current.trim().length > 0) {
-        lines.push(current);
-      }
-      current = '';
-    } else {
-      current += char;
+  const { fields: headers, line } = first.value;
+  const seen = new Set<string>();
+  for (const header of headers) {
+    if (seen.has(header)) {
+      throw new Error(`CSV line ${line} has duplicate header ${JSON.stringify(header)}. Give each column a unique name.`);
     }
+    seen.add(header);
   }
 
-  if (current.trim().length > 0) {
-    lines.push(current);
-  }
-
-  return lines;
-}
-
-/**
- * Parse CSV text into headers and rows.
- */
-export function parseCSV(text: string, delimiter: string = ','): ParsedData {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    return { headers: [], rows: [] };
-  }
-
-  const lines = splitCSVLines(trimmed);
-  if (lines.length === 0) {
-    return { headers: [], rows: [] };
-  }
-
-  const headers = parseCSVLine(lines[0], delimiter).map((h) => h.trim());
-  const rows: Record<string, string>[] = [];
-
-  for (let i = 1; i < lines.length; i++) {
-    const values = parseCSVLine(lines[i], delimiter);
-    const row: Record<string, string> = {};
-    for (let j = 0; j < headers.length; j++) {
-      row[headers[j]] = j < values.length ? values[j].trim() : '';
+  const rows: DataRow[] = [];
+  for (const record of records) {
+    if (record.fields.length > headers.length) {
+      throw new Error(`CSV line ${record.line} has ${record.fields.length} fields but the header has ${headers.length}. Remove extra fields or add column headers.`);
     }
-    rows.push(row);
+    rows.push(Object.fromEntries(headers.map((header, index) => [header, record.fields[index] ?? ''])));
   }
 
   return { headers, rows };
 }
 
-/**
- * Serialize structured data back to CSV text.
- */
-export function serializeCSV(
-  data: ParsedData,
-  delimiter: string = ','
-): string {
+export function serializeCSV(data: ParsedData, delimiter = ','): string {
   const { headers, rows } = data;
+  if (data.tabular === false) {
+    throw new Error('CSV requires an object or an array of objects. Use JSON or YAML for other data.');
+  }
   if (headers.length === 0) {
+    if (rows.length > 0) {
+      throw new Error('CSV needs at least one column. Add a field to an object or use JSON or YAML.');
+    }
     return '';
   }
 
   const escapeField = (value: string): string => {
     if (
+      (value === '' && headers.length === 1) ||
+      value !== value.trim() ||
       value.includes(delimiter) ||
-      value.includes('"') ||
-      value.includes('\n') ||
-      value.includes('\r')
+      /["\n\r]/.test(value)
     ) {
       return '"' + value.replace(/"/g, '""') + '"';
     }
@@ -147,8 +121,7 @@ export function serializeCSV(
 
   const headerLine = headers.map(escapeField).join(delimiter);
   const dataLines = rows.map((row) =>
-    headers.map((h) => escapeField(row[h] ?? '')).join(delimiter)
+    headers.map((header) => escapeField(formatCell(getCell(row, header)))).join(delimiter)
   );
-
   return [headerLine, ...dataLines].join('\n');
 }

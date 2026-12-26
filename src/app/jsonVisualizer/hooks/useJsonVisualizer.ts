@@ -66,6 +66,8 @@ export interface UseJsonVisualizerReturn {
 
     // Input Handlers
     handleJsonChange: (value: string) => void;
+    handleClearInput: () => void;
+    restoreClearedInput?: () => void;
     handleFileUpload: (file: File) => void;
 
     // Prettify Handlers
@@ -75,6 +77,7 @@ export interface UseJsonVisualizerReturn {
 
     // Copy/Download Handlers
     handleCopy: () => void;
+    copyJsonText: (text: string) => Promise<void>;
     handleDownload: () => void;
 
     // Search Handlers
@@ -148,9 +151,9 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
     const searchService = useMemo(() => getJsonSearchService(), []);
 
     // JSON State
-    const [jsonInput, setJsonInput] = useLocalStorage<string>('reactToolBox_jsonVisualizer_input', '');
-    const [parsedJson, setParsedJson] = useState<JSONValue | null>(null);
-    const [error, setError] = useState<string | null>(null);
+    const [clearedInput, setClearedInput] = useState<string | null>(null);
+    const [jsonInput, setJsonInput] = useLocalStorage('reactToolBox_jsonVisualizer_input', initialJson);
+    const { data: parsedJson, error } = useMemo(() => parserService.parse(jsonInput), [parserService, jsonInput]);
 
     // Search State
     const [searchOptions, setSearchOptions] = useState<SearchOptions>({
@@ -163,7 +166,16 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
         isKeysOnly: false,
         regexError: null
     });
+    // State, not a memo of searchOptions: typing must not count, or render again for an equal count.
     const [matchCount, setMatchCount] = useState<number>(0);
+    const counted = useRef({ data: parsedJson, options: searchOptions });
+    const updateMatchCount = useCallback((change: Partial<typeof counted.current>) => {
+        const { data, options } = Object.assign(counted.current, change);
+        setMatchCount(data !== null && options.searchText.trim() && !options.regexError
+            ? searchService.countMatches(data, options)
+            : 0);
+    }, [searchService]);
+    useEffect(() => updateMatchCount({ data: parsedJson }), [parsedJson, updateMatchCount]);
 
     // Prettify State
     const [indentLevel, setIndentLevel] = useState<IndentLevel>(2);
@@ -193,7 +205,7 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
     const handleToggleExpand = useCallback((path: JsonPath) => {
         setExpandedPaths(prev => {
             const next = new Set(prev);
-            const pathStr = path.join('.');
+            const pathStr = JSON.stringify(path);
             if (next.has(pathStr)) {
                 next.delete(pathStr);
             } else {
@@ -210,13 +222,6 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
     const treeViewRef = useRef<JsonTreeViewRef>(null);
     const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const fileInputRef = useRef<HTMLInputElement>(null);
-
-    // Initialize with sample JSON
-    useEffect(() => {
-        handleJsonChange(initialJson);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
 
     // Cleanup timeouts on unmount
     useEffect(() => {
@@ -260,18 +265,30 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
     // JSON Input Handlers
     // ========================================================================
 
+    const clearTreeHistory = history.clear;
     const handleJsonChange = useCallback((value: string) => {
+        clearTreeHistory();
+        setShowPrettifyOptions(false);
         setJsonInput(value);
+    }, [clearTreeHistory, setJsonInput]);
 
-        const result = parserService.parse(value);
-        if (result.success) {
-            setParsedJson(result.data);
-            setError(null);
-        } else {
-            setParsedJson(null);
-            setError(result.error);
-        }
-    }, [parserService]);
+    const handleClearInput = useCallback(() => {
+        if (!jsonInput) return;
+
+        history.pushState('clear input');
+        setClearedInput(jsonInput);
+        setJsonInput('');
+        setShowPrettifyOptions(false);
+    }, [history, jsonInput, setJsonInput]);
+
+    const restoreClearedInput = () => {
+        if (clearedInput === null || clearedInput === jsonInput) return;
+
+        history.pushState('restore cleared input');
+        setJsonInput(clearedInput);
+        setClearedInput(null);
+        showToast({ type: ToastType.SUCCESS, message: 'Input restored' });
+    };
 
     const handleFileUpload = useCallback((file: File) => {
         const reader = new FileReader();
@@ -299,16 +316,10 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
     const handlePrettify = useCallback((indent?: IndentLevel) => {
         const indentToUse = indent ?? indentLevel;
         const prettified = parserService.prettify(jsonInput, indentToUse);
+        setIndentLevel(indentToUse);
         setJsonInput(prettified);
         setShowPrettifyOptions(false);
-
-        // Re-parse to update the tree
-        const result = parserService.parse(prettified);
-        if (result.success) {
-            setParsedJson(result.data);
-            setError(null);
-        }
-    }, [jsonInput, indentLevel, parserService]);
+    }, [indentLevel, parserService, jsonInput, setJsonInput]);
 
     const togglePrettifyOptions = useCallback(() => {
         setShowPrettifyOptions(prev => !prev);
@@ -318,19 +329,18 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
     // Copy/Download Handlers
     // ========================================================================
 
+    const copyJsonText = useCallback(async (text: string) => {
+        try {
+            await navigator.clipboard.writeText(text);
+            showToast({ type: ToastType.SUCCESS, message: 'Copied to clipboard' });
+        } catch {
+            showToast({ type: ToastType.ERROR, message: 'Copy failed. Select the text and copy it manually.' });
+        }
+    }, [showToast]);
+
     const handleCopy = useCallback(() => {
-        navigator.clipboard.writeText(jsonInput).then(() => {
-            showToast({
-                type: ToastType.SUCCESS,
-                message: 'Copied to clipboard'
-            });
-        }).catch(() => {
-            showToast({
-                type: ToastType.ERROR,
-                message: 'Failed to copy'
-            });
-        });
-    }, [jsonInput, showToast]);
+        if (jsonInput) void copyJsonText(jsonInput);
+    }, [jsonInput, copyJsonText]);
 
     const handleDownload = useCallback(() => {
         if (!jsonInput) {
@@ -384,21 +394,14 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
 
         if (text.trim()) {
             searchTimeoutRef.current = setTimeout(() => {
-                // Update match count
-                if (parsedJson && !regexError) {
-                    const count = searchService.countMatches(parsedJson, newOptions);
-                    setMatchCount(count);
-                } else {
-                    setMatchCount(0);
-                }
-
+                updateMatchCount({ options: newOptions });
                 if (treeViewRef.current) {
                     treeViewRef.current.search(newOptions);
                 }
             }, debounceMs);
         } else {
             // Clear search immediately when empty
-            setMatchCount(0);
+            updateMatchCount({ options: newOptions });
             if (treeViewRef.current) {
                 treeViewRef.current.search({
                     ...searchOptions,
@@ -407,7 +410,7 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
                 });
             }
         }
-    }, [searchOptions, debounceMs, parsedJson, searchService]);
+    }, [searchOptions, debounceMs, searchService, updateMatchCount]);
 
     const handleSearchLevelChange = useCallback((level: string) => {
         const levelNum = level ? parseInt(level, 10) : undefined;
@@ -428,18 +431,14 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
         const newOptions = { ...searchOptions, isFuzzyEnabled: enabled };
         setSearchOptions(newOptions);
 
-        // Re-trigger search with new options and update count
+        // Re-trigger search with new options
         if (searchOptions.searchText.trim()) {
-            if (parsedJson && !searchOptions.regexError) {
-                const count = searchService.countMatches(parsedJson, newOptions);
-                setMatchCount(count);
-            }
-
+            updateMatchCount({ options: newOptions });
             if (treeViewRef.current) {
                 treeViewRef.current.search(newOptions);
             }
         }
-    }, [searchOptions, parsedJson, searchService]);
+    }, [searchOptions, updateMatchCount]);
 
     const handleCaseSensitiveToggle = useCallback((enabled: boolean) => {
         // Re-validate regex with new case sensitivity
@@ -451,20 +450,14 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
         const newOptions = { ...searchOptions, isCaseSensitive: enabled, regexError };
         setSearchOptions(newOptions);
 
-        // Re-trigger search with new options and update count
+        // Re-trigger search with new options
         if (searchOptions.searchText.trim()) {
-            if (parsedJson && !regexError) {
-                const count = searchService.countMatches(parsedJson, newOptions);
-                setMatchCount(count);
-            } else if (regexError) {
-                setMatchCount(0);
-            }
-
+            updateMatchCount({ options: newOptions });
             if (treeViewRef.current) {
                 treeViewRef.current.search(newOptions);
             }
         }
-    }, [searchOptions, parsedJson, searchService]);
+    }, [searchOptions, searchService, updateMatchCount]);
 
     const handleRegexToggle = useCallback((enabled: boolean) => {
         // Validate regex if enabling
@@ -476,37 +469,27 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
         const newOptions = { ...searchOptions, isRegexEnabled: enabled, regexError };
         setSearchOptions(newOptions);
 
-        // Re-trigger search with new options and update count
+        // Re-trigger search with new options
         if (searchOptions.searchText.trim()) {
-            if (parsedJson && !regexError) {
-                const count = searchService.countMatches(parsedJson, newOptions);
-                setMatchCount(count);
-            } else if (regexError) {
-                setMatchCount(0);
-            }
-
+            updateMatchCount({ options: newOptions });
             if (treeViewRef.current) {
                 treeViewRef.current.search(newOptions);
             }
         }
-    }, [searchOptions, parsedJson, searchService]);
+    }, [searchOptions, searchService, updateMatchCount]);
 
     const handleKeysOnlyToggle = useCallback((enabled: boolean) => {
         const newOptions = { ...searchOptions, isKeysOnly: enabled };
         setSearchOptions(newOptions);
 
-        // Re-trigger search with new options and update count
+        // Re-trigger search with new options
         if (searchOptions.searchText.trim()) {
-            if (parsedJson && !searchOptions.regexError) {
-                const count = searchService.countMatches(parsedJson, newOptions);
-                setMatchCount(count);
-            }
-
+            updateMatchCount({ options: newOptions });
             if (treeViewRef.current) {
                 treeViewRef.current.search(newOptions);
             }
         }
-    }, [searchOptions, parsedJson, searchService]);
+    }, [searchOptions, updateMatchCount]);
 
     const handleSearch = useCallback(() => {
         performSearch();
@@ -536,8 +519,7 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
 
         if (result.success && result.data !== null) {
             const newJson = parserService.stringify(result.data, indentLevel);
-            history.pushState(newJson, `delete ${path[path.length - 1]}`);
-            setParsedJson(result.data);
+            history.pushState(`delete ${path[path.length - 1]}`);
             setJsonInput(newJson);
             showToast({
                 type: ToastType.SUCCESS,
@@ -549,7 +531,7 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
                 message: result.error || 'Delete failed'
             });
         }
-    }, [parsedJson, mutationService, parserService, indentLevel, showToast]);
+    }, [parsedJson, mutationService, parserService, indentLevel, history, setJsonInput, showToast]);
 
     const handleUpdate = useCallback((path: JsonPath, value: JSONValue) => {
         if (!parsedJson) return;
@@ -558,8 +540,7 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
 
         if (result.success && result.data !== null) {
             const newJson = parserService.stringify(result.data, indentLevel);
-            history.pushState(newJson, 'update');
-            setParsedJson(result.data);
+            history.pushState('update');
             setJsonInput(newJson);
             showToast({
                 type: ToastType.SUCCESS,
@@ -571,7 +552,7 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
                 message: result.error || 'Update failed'
             });
         }
-    }, [parsedJson, mutationService, parserService, indentLevel, showToast]);
+    }, [parsedJson, mutationService, parserService, indentLevel, history, setJsonInput, showToast]);
 
     // ========================================================================
     // Add Handler
@@ -582,14 +563,13 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
         const result = mutationService.add(parsedJson, parentPath, key, value);
         if (result.success && result.data !== undefined) {
             const newJson = parserService.stringify(result.data, indentLevel);
-            history.pushState(newJson, `add ${key}`);
-            setParsedJson(result.data);
+            history.pushState(`add ${key}`);
             setJsonInput(newJson);
             showToast({ type: ToastType.SUCCESS, message: 'Node added successfully' });
         } else {
             showToast({ type: ToastType.ERROR, message: result.error || 'Failed to add node' });
         }
-    }, [parsedJson, mutationService, indentLevel, history, showToast]);
+    }, [parsedJson, mutationService, parserService, indentLevel, history, setJsonInput, showToast]);
 
     // ========================================================================
     // Navigate Handler
@@ -600,10 +580,10 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
         setExpandedPaths(prev => {
             const next = new Set(prev);
             // Add root path
-            next.add('');
+            next.add(JSON.stringify([]));
             // Add each ancestor: for ["author","name"], add "", "author"
             for (let i = 0; i < path.length; i++) {
-                next.add(path.slice(0, i).join('.'));
+                next.add(JSON.stringify(path.slice(0, i)));
             }
             return next;
         });
@@ -618,42 +598,31 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
     // ========================================================================
 
     const handleUndo = useCallback(() => {
-        const prev = history.undo();
-        if (prev !== null) {
-            setJsonInput(prev);
-            const result = parserService.parse(prev);
-            if (result.success) {
-                setParsedJson(result.data);
-                setError(null);
-            }
-            showToast({ type: ToastType.SUCCESS, message: 'Undo' });
-        }
-    }, [history, showToast, parserService]);
+        const previous = history.undo();
+        if (previous === null) return;
+
+        setJsonInput(previous);
+        showToast({ type: ToastType.SUCCESS, message: 'Undo' });
+    }, [history, setJsonInput, showToast]);
 
     const handleRedo = useCallback(() => {
         const next = history.redo();
-        if (next !== null) {
-            setJsonInput(next);
-            const result = parserService.parse(next);
-            if (result.success) {
-                setParsedJson(result.data);
-                setError(null);
-            }
-            showToast({ type: ToastType.SUCCESS, message: 'Redo' });
-        }
-    }, [history, showToast, parserService]);
+        if (next === null) return;
+
+        setJsonInput(next);
+        showToast({ type: ToastType.SUCCESS, message: 'Redo' });
+    }, [history, setJsonInput, showToast]);
 
     // Keyboard shortcuts for undo/redo
     useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 'z' && !e.shiftKey) {
-                e.preventDefault();
-                handleUndo();
-            }
-            if ((e.metaKey || e.ctrlKey) && e.key === 'z' && e.shiftKey) {
-                e.preventDefault();
-                handleRedo();
-            }
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.defaultPrevented || event.isComposing || event.altKey
+                || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z'
+                || (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable], dialog, [role="dialog"]'))) return;
+
+            event.preventDefault();
+            if (event.shiftKey) handleRedo();
+            else handleUndo();
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
@@ -686,6 +655,8 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
 
         // Input Handlers
         handleJsonChange,
+        handleClearInput,
+        restoreClearedInput: clearedInput !== null && clearedInput !== jsonInput ? restoreClearedInput : undefined,
         handleFileUpload,
 
         // Prettify Handlers
@@ -695,6 +666,7 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
 
         // Copy/Download
         handleCopy,
+        copyJsonText,
         handleDownload,
 
         // Search Handlers

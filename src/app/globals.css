@@ -6,7 +6,8 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
-  --tool-content-height: calc(100vh - 140px);
+  --tool-header-height: 64px;
+  --tool-content-height: calc(100dvh - var(--tool-header-height));
 
   /* JSON Visualizer Theme */
   --jv-bg-primary: #f8fafc;
@@ -18,21 +19,21 @@
   --jv-border-focus: #3b82f6;
   --jv-text-primary: #0f172a;
   --jv-text-secondary: #475569;
-  --jv-text-muted: #94a3b8;
-  --jv-accent: #3b82f6;
+  --jv-text-muted: #526075;
+  --jv-accent: #1d4ed8;
   --jv-accent-glow: rgba(59, 130, 246, 0.3);
-  --jv-string: #059669;
-  --jv-number: #2563eb;
+  --jv-string: #036c4e;
+  --jv-number: #1d4ed8;
   --jv-boolean: #7c3aed;
-  --jv-null: #64748b;
-  --jv-key: #c2410c;
-  --jv-bracket: #64748b;
+  --jv-null: #4b5b70;
+  --jv-key: #9a3412;
+  --jv-bracket: #4b5b70;
   --jv-type-badge-bg: rgba(0, 0, 0, 0.06);
   --jv-connector: #cbd5e1;
   --jv-search-highlight: rgba(250, 204, 21, 0.4);
   --jv-focus-ring: rgba(59, 130, 246, 0.5);
-  --jv-danger: #ef4444;
-  --jv-success: #22c55e;
+  --jv-danger: #b91c1c;
+  --jv-success: #166534;
   --jv-font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace;
   --jv-font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
@@ -51,21 +52,21 @@
   --jv-border: #334155;
   --jv-border-focus: #60a5fa;
   --jv-text-primary: #f1f5f9;
-  --jv-text-secondary: #94a3b8;
-  --jv-text-muted: #64748b;
-  --jv-accent: #60a5fa;
+  --jv-text-secondary: #cbd5e1;
+  --jv-text-muted: #a8b5c8;
+  --jv-accent: #93c5fd;
   --jv-accent-glow: rgba(96, 165, 250, 0.3);
   --jv-string: #34d399;
-  --jv-number: #60a5fa;
-  --jv-boolean: #a78bfa;
-  --jv-null: #94a3b8;
+  --jv-number: #93c5fd;
+  --jv-boolean: #c4b5fd;
+  --jv-null: #b4c0d0;
   --jv-key: #fb923c;
-  --jv-bracket: #94a3b8;
+  --jv-bracket: #b4c0d0;
   --jv-type-badge-bg: rgba(255, 255, 255, 0.08);
   --jv-connector: #475569;
-  --jv-search-highlight: rgba(250, 204, 21, 0.3);
+  --jv-search-highlight: rgba(250, 204, 21, 0.15);
   --jv-focus-ring: rgba(96, 165, 250, 0.5);
-  --jv-danger: #f87171;
+  --jv-danger: #fca5a5;
   --jv-success: #4ade80;
   --jv-font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace;
   --jv-font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -119,7 +120,7 @@
 body {
   color: var(--foreground);
   background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 /* Smooth theme transitions */
@@ -180,6 +181,46 @@ html nav {
   }
 }
 
+@layer components {
+  .tool-page {
+    @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100;
+  }
+
+  .tool-panel {
+    @apply rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900;
+  }
+
+  .tool-primary,
+  .tool-secondary {
+    @apply inline-flex min-h-9 max-w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    outline-offset: 2px;
+  }
+
+  .tool-primary {
+    @apply border-transparent bg-blue-700 text-white enabled:hover:bg-blue-800 dark:bg-blue-600 dark:enabled:hover:bg-blue-700;
+  }
+
+  .tool-secondary {
+    @apply border-slate-300 bg-white text-slate-700 enabled:hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200 dark:enabled:hover:bg-slate-800;
+  }
+
+  .tool-toolbar {
+    @apply flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 sm:px-4 dark:border-slate-700 dark:bg-slate-900;
+  }
+
+  .tool-field {
+    @apply rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-600 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:border-blue-400;
+    outline-offset: 1px;
+  }
+
+  @media (pointer: coarse) {
+    .tool-primary,
+    .tool-secondary {
+      @apply min-h-10;
+    }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -188,3 +229,8 @@ html nav {
     scroll-behavior: auto !important;
   }
 }
+
+@media (max-width: 767px) {
+  :root { --tool-header-height: 101px; }
+}
+body:has(dialog[open]) { overflow: hidden; }

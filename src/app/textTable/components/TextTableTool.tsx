@@ -1,177 +1,395 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import { useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
-import PanelHeader from '@/components/common/PanelHeader';
-import { parse, render, type OutputFormat, type Table } from '../utils/textTable';
+import StepTabs from '@/components/common/StepTabs';
+import { getConversionExample } from '@/app/csvConverter/utils/conversionExample';
+import { cellText, detectSource, readSheet, type Delimiter, type Sheet, type SourceFormat, type TargetFormat } from '../utils/tableConversion';
+import { hasLineBreaks } from '../utils/textTable';
+import { DEFAULT_WIDTH } from '../utils/columnWidths';
+import { moveItem, canReorder, reorderSheet, type ReorderAxis } from '../utils/reorderSheet';
+import DelimiterSelect, { delimiterLabel } from './DelimiterSelect';
+import TableGrid, { COLUMN_PAGE_SIZE, ROW_PAGE_SIZE } from './TableGrid';
+import TableOutput from './TableOutput';
 
-const FORMAT_OPTIONS: { value: OutputFormat; label: string }[] = [
-  { value: 'box', label: 'Box drawing' },
-  { value: 'ascii', label: 'ASCII' },
-  { value: 'markdown', label: 'Markdown' },
-  { value: 'csv', label: 'CSV' },
-];
+const PANEL = 'tool-panel flex min-w-0 flex-col overflow-hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500';
+const MARKDOWN_EXAMPLE = [
+  '| Service | Environment | Status |',
+  '| --- | --- | --- |',
+  '| API | Production | Healthy |',
+  '| Worker | Staging | Paused |',
+].join('\n');
+const STEPS = ['Editor', 'Table', 'Output'] as const;
+const INPUT_FORMATS: Record<SourceFormat, string> = { auto: 'Auto detect', csv: 'CSV', json: 'JSON', yaml: 'YAML', text: 'Text table' };
 
-const PANEL = 'bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden flex flex-col min-h-0';
-const BUTTON = 'px-3 py-1 text-xs font-medium rounded bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-slate-200 hover:bg-gray-200 dark:hover:bg-slate-600';
-const ICON_BUTTON = 'px-1 text-[11px] leading-4 rounded text-gray-500 dark:text-slate-400 hover:bg-gray-200 dark:hover:bg-slate-600';
-const CELL = 'w-full min-w-[6rem] px-2 py-1 text-sm font-mono bg-transparent border border-gray-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:text-slate-100';
+type Step = typeof STEPS[number];
+type InputDelimiter = Delimiter | 'auto';
+type ConcreteSource = Exclude<SourceFormat, 'auto'>;
+type Draft = { input: string; format: SourceFormat; delimiter: InputDelimiter };
+type Source = { draft: Draft; format: ConcreteSource; delimiter: Delimiter };
+type Work = { sheet: Sheet; source: Source | null };
+type Previous = {
+  draft: Draft;
+  work: Work;
+  format: TargetFormat | '';
+  delimiter: Delimiter;
+  rowPage: number;
+  columnPage: number;
+  widths: number[];
+  scroll: { top: number; left: number };
+};
+
+function resolvedSource(draft: Draft, detected: ReturnType<typeof detectSource>): Source {
+  return {
+    draft,
+    format: draft.format === 'auto' ? detected.format : draft.format,
+    delimiter: draft.delimiter === 'auto' ? detected.delimiter : draft.delimiter,
+  };
+}
+
+function outputFormat(work: Work, preference: TargetFormat | ''): TargetFormat {
+  if (work.sheet.shape === 'raw') {
+    if (preference === 'json' || preference === 'yaml') return preference;
+    return work.source?.format === 'json' ? 'yaml' : 'json';
+  }
+  if (preference) return preference;
+  switch (work.source?.format) {
+    case 'csv': return 'json';
+    case 'json':
+    case 'yaml': return 'csv';
+    default: return 'box';
+  }
+}
+
+function reverseTarget(source: Source | null): TargetFormat {
+  if (!source) return 'box';
+  if (source.format !== 'text') return source.format;
+  const text = source.draft.input.trimStart();
+  if (text.startsWith('+')) return 'ascii';
+  if (/^[┌╔┏]/.test(text)) return 'box';
+  return 'markdown';
+}
+
+function matchesTextTable(original: Sheet, parsed: Sheet) {
+  return original.headers.length === parsed.headers.length
+    && original.headers.every((header, index) => header === parsed.headers[index])
+    && original.rows.length === parsed.rows.length
+    && original.rows.every((row, i) => row.every((cell, j) => cellText(cell) === parsed.rows[i][j]));
+}
+
+function errorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
+}
 
 const insertAt = <T,>(list: T[], index: number, item: T) => [...list.slice(0, index), item, ...list.slice(index)];
-const removeAt = <T,>(list: T[], index: number) => list.filter((_, i) => i !== index);
+const removeAt = <T,>(list: T[], index: number) => list.filter((_, position) => position !== index);
+const clampPage = (page: number, count: number, size: number) => Math.min(page, Math.max(0, Math.ceil(count / size) - 1));
 
 export default function TextTableTool() {
   const [input, setInput] = useLocalStorage<string>('reactToolBox_textTable_input', '');
-  const [format, setFormat] = useLocalStorage<OutputFormat>('reactToolBox_textTable_format', 'box');
+  const [inputFormat, setInputFormat] = useLocalStorage<SourceFormat>('reactToolBox_textTable_inputFormat', 'auto');
+  const [inputDelimiter, setInputDelimiter] = useLocalStorage<InputDelimiter>('reactToolBox_textTable_inputDelimiter', 'auto');
+  const [format, setFormat] = useLocalStorage<TargetFormat | ''>('reactToolBox_textTable_format', '');
+  const [delimiter, setDelimiter] = useLocalStorage<Delimiter>('reactToolBox_textTable_outputDelimiter', ',');
   const [separatorEveryRow, setSeparatorEveryRow] = useLocalStorage<boolean>('reactToolBox_textTable_separators', true);
-  const [table, setTable] = useState<Table>({ headers: [], rows: [] });
-  const [copied, setCopied] = useState(false);
+  const [maxWidth, setMaxWidth] = useLocalStorage<number>('reactToolBox_textTable_maxWidth', 0);
+  const [legacyInput] = useLocalStorage<string>('reactToolBox_csvConverter_input', '');
+  const [legacyFormat] = useLocalStorage<'csv' | 'json' | 'yaml'>('reactToolBox_csvConverter_inputFmt', 'csv');
+  const [legacyTarget] = useLocalStorage<'csv' | 'json' | 'yaml'>('reactToolBox_csvConverter_outputFmt', 'json');
+  const [confirmLegacy, setConfirmLegacy] = useState(false);
+  const [work, setWork] = useState<Work | null>(null);
+  const [outputWork, setOutputWork] = useState<Work | null>(null);
+  const [previous, setPrevious] = useState<Previous | null>(null);
+  const [parseError, setParseError] = useState('');
+  const [step, setStep] = useState<Step>('Editor');
+  const [rowPage, setRowPage] = useState(0);
+  const [columnPage, setColumnPage] = useState(0);
+  const [columnWidths, setColumnWidths] = useState<number[]>([]);
+  const widths = work?.sheet.headers.map((_, index) => columnWidths[index] ?? DEFAULT_WIDTH) ?? [];
+  const gridScroll = useRef({ top: 0, left: 0 });
+  const workspaceId = useId();
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const panels = useRef<Partial<Record<Step, HTMLDivElement | null>>>({});
+  const focusPanel = useRef(false);
 
-  const output = useMemo(() => render(table, { format, separatorEveryRow }), [table, format, separatorEveryRow]);
+  const hasInput = input.trim().length > 0;
+  const hasTable = work !== null && work.sheet.shape !== 'raw';
+  const hasTypedCells = useMemo(() => {
+    if (work?.source?.format !== 'json' && work?.source?.format !== 'yaml') return false;
+    return work.sheet.rows.some(row => row.some(value => value !== undefined && typeof value !== 'string'));
+  }, [work]);
+  const hasLegacyDraft = typeof legacyInput === 'string' && legacyInput.trim().length > 0 && legacyInput !== input;
+  const draft = { input, format: inputFormat, delimiter: inputDelimiter };
+  const processedDraft = work?.source?.draft;
+  const sameDraft = processedDraft?.input === input && processedDraft.format === inputFormat && processedDraft.delimiter === inputDelimiter;
+  const replacingWork = work !== null && hasInput && !sameDraft;
+  const deferredInput = useDeferredValue(input);
+  const detected = useMemo(() => detectSource(deferredInput), [deferredInput]);
+  const sourcePreview = resolvedSource(draft, detected);
+  const errorId = `${workspaceId}-parse-error`;
 
-  const updateHeader = (col: number, value: string) =>
-    setTable((t) => ({ ...t, headers: t.headers.map((h, i) => (i === col ? value : h)) }));
-  const updateCell = (row: number, col: number, value: string) =>
-    setTable((t) => ({ ...t, rows: t.rows.map((r, i) => (i === row ? r.map((c, j) => (j === col ? value : c)) : r)) }));
-  const insertRow = (index: number) => setTable((t) => ({ ...t, rows: insertAt(t.rows, index, t.headers.map(() => '')) }));
-  const deleteRow = (index: number) => setTable((t) => ({ ...t, rows: removeAt(t.rows, index) }));
-  const moveRow = (index: number, delta: number) =>
-    setTable((t) => {
-      const target = index + delta;
-      if (target < 0 || target >= t.rows.length) return t;
-      const rows = [...t.rows];
-      [rows[index], rows[target]] = [rows[target], rows[index]];
-      return { ...t, rows };
+  useLayoutEffect(() => {
+    if (focusPanel.current) {
+      panels.current[step]?.focus();
+      focusPanel.current = false;
+    }
+  }, [step]);
+
+  const isEnabled = (name: Step) => name === 'Editor' || (name === 'Table' ? hasTable : work !== null);
+
+  const openStep = (nextStep: Step, moveFocusToPanel = false, nextWork = work) => {
+    if (nextStep === 'Output') setOutputWork(nextWork);
+    setStep(nextStep);
+    if (nextStep !== step) focusPanel.current = moveFocusToPanel;
+  };
+
+  const panelProps = (panel: Step) => ({
+    id: `${workspaceId}-${panel}-panel`,
+    role: 'tabpanel',
+    'aria-labelledby': `${workspaceId}-${panel}-tab`,
+    hidden: step !== panel,
+    className: step === panel ? PANEL : 'hidden',
+    tabIndex: 0,
+    ref: (element: HTMLDivElement | null) => { panels.current[panel] = element; },
+  });
+
+  const resetGrid = () => {
+    setColumnWidths([]);
+    setRowPage(0);
+    setColumnPage(0);
+    gridScroll.current = { top: 0, left: 0 };
+  };
+
+  const applyDraft = (next: Draft) => {
+    if (next.input !== input) setInput(next.input);
+    if (next.format !== inputFormat) setInputFormat(next.format);
+    if (next.delimiter !== inputDelimiter) setInputDelimiter(next.delimiter);
+    setParseError('');
+    setConfirmLegacy(false);
+  };
+
+  const changeDraft = (changes: Partial<Draft>) => {
+    applyDraft({ ...draft, ...changes });
+    setPrevious(null);
+  };
+
+  const loadLegacy = () => {
+    changeDraft({ input: legacyInput, format: legacyFormat, delimiter: 'auto' });
+    setFormat(legacyTarget);
+    editorRef.current?.focus();
+  };
+
+  const process = (direct: boolean) => {
+    try {
+      let next = work;
+      if (!sameDraft || !next) {
+        const source = resolvedSource(draft, detectSource(input));
+        next = { source, sheet: readSheet(input, source.format, source.delimiter) };
+        setWork(next);
+        setPrevious(null);
+        resetGrid();
+      }
+      setParseError('');
+      openStep(direct || next.sheet.shape === 'raw' ? 'Output' : 'Table', true, next);
+    } catch (error) {
+      setParseError(errorMessage(error, 'Could not read this input.'));
+    }
+  };
+
+  const handleNew = () => {
+    setParseError('');
+    setPrevious(null);
+    setWork({ sheet: { headers: ['Column 1', 'Column 2'], rows: [['', '']], shape: 'array' }, source: null });
+    resetGrid();
+    openStep('Table', true);
+  };
+
+  const updateSheet = (update: (sheet: Sheet) => Sheet) => {
+    setPrevious(null);
+    setWork((current) => current && ({ ...current, sheet: update(current.sheet) }));
+  };
+
+  const updateHeader = (column: number, value: string) =>
+    updateSheet((sheet) => ({ ...sheet, headers: sheet.headers.map((header, index) => index === column ? value : header) }));
+  const updateCell = (row: number, column: number, value: string) =>
+    updateSheet((sheet) => ({ ...sheet, rows: sheet.rows.map((values, index) => index === row ? values.map((cell, position) => position === column ? value : cell) : values) }));
+  const insertRow = (row: number) =>
+    updateSheet((sheet) => ({ ...sheet, rows: insertAt(sheet.rows, row, sheet.headers.map(() => '')) }));
+  const deleteRow = (row: number) =>
+    updateSheet((sheet) => ({ ...sheet, rows: removeAt(sheet.rows, row) }));
+  const move = (axis: ReorderAxis, from: number, delta: number) => {
+    const target = from + delta;
+    if (!work || !canReorder(work.sheet, axis, from, target)) return;
+
+    updateSheet((sheet) => reorderSheet(sheet, axis, from, target));
+    if (axis === 'row') setRowPage(Math.floor(target / ROW_PAGE_SIZE));
+    else {
+      setColumnWidths(moveItem(widths, from, target));
+      setColumnPage(Math.floor(target / COLUMN_PAGE_SIZE));
+    }
+  };
+  const insertColumn = (column: number) => {
+    setColumnWidths(insertAt(widths, column, DEFAULT_WIDTH));
+    updateSheet((sheet) => {
+      let number = sheet.headers.length + 1;
+      const headers = new Set(sheet.headers);
+      while (headers.has(`Column ${number}`)) number += 1;
+      return { ...sheet, headers: insertAt(sheet.headers, column, `Column ${number}`), rows: sheet.rows.map((row) => insertAt(row, column, '')) };
     });
-  const insertColumn = (index: number) =>
-    setTable((t) => ({ headers: insertAt(t.headers, index, `Column ${t.headers.length + 1}`), rows: t.rows.map((r) => insertAt(r, index, '')) }));
-  const deleteColumn = (index: number) =>
-    setTable((t) => ({ headers: removeAt(t.headers, index), rows: t.rows.map((r) => removeAt(r, index)) }));
-
-  const handleParse = () => setTable(parse(input));
-  const handleNew = () => setTable({ headers: ['Column 1', 'Column 2'], rows: [['', '']] });
-  const handleCopy = () => {
-    if (!output) return;
-    navigator.clipboard.writeText(output).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    }).catch(() => {
-      // Clipboard access denied — nothing to do.
+  };
+  const deleteColumn = (column: number) => {
+    if (widths.length > 1) setColumnWidths(removeAt(widths, column));
+    updateSheet((sheet) => sheet.headers.length === 1 ? sheet : {
+      ...sheet, headers: removeAt(sheet.headers, column), rows: sheet.rows.map((row) => removeAt(row, column)),
     });
   };
 
-  const hasTable = table.headers.length > 0;
+  const reverse = (output: string) => {
+    if (!outputWork) return;
+    const target = outputFormat(outputWork, format);
+    if (target === 'slack' || target === 'html') return;
+    if ((target === 'box' || target === 'ascii' || target === 'markdown') && hasLineBreaks(outputWork.sheet)) {
+      throw new Error('Cannot reliably restore the original line breaks. Reverse from CSV, JSON or YAML instead.');
+    }
+    const reversedFormat = target === 'csv' || target === 'json' || target === 'yaml' ? target : 'text';
+    const reversedDraft: Draft = { input: output, format: reversedFormat, delimiter: target === 'csv' ? delimiter : 'auto' };
+    const source = resolvedSource(reversedDraft, detectSource(output));
+    const reversedWork = { sheet: readSheet(output, source.format, source.delimiter), source };
+    if (source.format === 'text' && !matchesTextTable(outputWork.sheet, reversedWork.sheet)) {
+      throw new Error('Reversing this text layout would change cell contents. Try CSV, JSON or YAML.');
+    }
+    setPrevious({ draft, work: outputWork, format, delimiter, rowPage, columnPage, widths, scroll: gridScroll.current });
+    applyDraft(reversedDraft);
+    setFormat(reverseTarget(outputWork.source));
+    if (outputWork.source?.format === 'csv') setDelimiter(outputWork.source.delimiter);
+    setWork(reversedWork);
+    resetGrid();
+    openStep('Editor', true);
+  };
+
+  const undoReverse = () => {
+    if (!previous) return;
+    applyDraft(previous.draft);
+    setFormat(previous.format);
+    setDelimiter(previous.delimiter);
+    setWork(previous.work);
+    setColumnWidths(previous.widths);
+    setRowPage(previous.rowPage);
+    setColumnPage(previous.columnPage);
+    gridScroll.current = previous.scroll;
+    setPrevious(null);
+    openStep('Output', true, previous.work);
+  };
+
+  const loadExample = () => {
+    const example = inputFormat === 'auto' || inputFormat === 'text'
+      ? MARKDOWN_EXAMPLE
+      : getConversionExample(inputFormat, inputDelimiter === 'auto' ? ',' : inputDelimiter);
+    changeDraft({ input: example });
+    editorRef.current?.focus();
+  };
 
   return (
-    <div className="h-[var(--tool-content-height)] flex flex-col bg-gradient-to-br from-gray-50 via-gray-100 to-gray-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-      <div className="px-6 py-3 flex items-center gap-4 border-b border-gray-200/50 dark:border-slate-700/50 bg-white/30 dark:bg-slate-900/30 flex-wrap">
-        <button onClick={handleParse} className="px-4 py-1.5 text-sm font-medium rounded bg-blue-500 text-white hover:bg-blue-600 disabled:opacity-50" disabled={!input.trim()}>
-          Parse input
-        </button>
-        <button onClick={handleNew} className={BUTTON}>New empty table</button>
-        <div className="flex items-center gap-2">
-          <label htmlFor="text-table-format" className="text-sm font-medium text-gray-600 dark:text-slate-400">Output</label>
-          <select
-            id="text-table-format"
-            value={format}
-            onChange={(e) => setFormat(e.target.value as OutputFormat)}
-            className="px-2 py-1 text-sm rounded border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-slate-200"
-          >
-            {FORMAT_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
-            ))}
-          </select>
-        </div>
-        {(format === 'box' || format === 'ascii') && (
-          <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-slate-400">
-            <input type="checkbox" checked={separatorEveryRow} onChange={(e) => setSeparatorEveryRow(e.target.checked)} />
-            Separator between every row
+    <section aria-label="Text table workspace" className="tool-page flex min-w-0 flex-col gap-3 p-3 sm:gap-4 sm:p-4 lg:min-h-[var(--tool-content-height)]">
+      <StepTabs label="Text table steps" steps={STEPS} current={step} idPrefix={workspaceId} isEnabled={isEnabled} onSelect={openStep} />
+
+      <div {...panelProps('Editor')}>
+        <div className="tool-toolbar shrink-0 rounded-t-[inherit]">
+          <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
+            Input format
+            <select aria-label="Input format" value={inputFormat} onChange={(event) => changeDraft({ format: event.target.value as SourceFormat })} className="tool-field">
+              {(Object.keys(INPUT_FORMATS) as SourceFormat[]).map((value) => <option key={value} value={value}>{INPUT_FORMATS[value]}</option>)}
+            </select>
           </label>
+          {sourcePreview.format === 'csv' && (
+            <DelimiterSelect label="Input delimiter" value={inputDelimiter} auto onChange={(value) => changeDraft({ delimiter: value })} />
+          )}
+          {hasInput && inputFormat === 'auto' && (
+            <span className="text-sm text-slate-600 dark:text-slate-300">
+              Detected {INPUT_FORMATS[sourcePreview.format]}{sourcePreview.format === 'csv' && ` · ${delimiterLabel(sourcePreview.delimiter)}`}
+            </span>
+          )}
+        </div>
+        <div className="tool-toolbar shrink-0">
+          <button type="button" onClick={() => process(false)} className="tool-primary" disabled={!hasInput}>{replacingWork ? 'Process and replace table' : 'Process'}</button>
+          <button type="button" onClick={() => process(true)} className="tool-secondary" disabled={!hasInput}>{replacingWork ? 'Convert directly and replace table' : 'Convert directly'}</button>
+          <button type="button" onClick={handleNew} className="tool-secondary">{work ? 'Replace with empty table' : 'New empty table'}</button>
+          {hasInput ? (
+            <button type="button" onClick={() => { changeDraft({ input: '' }); editorRef.current?.focus(); }} className="tool-secondary" aria-label="Clear input">Clear</button>
+          ) : (
+            <button type="button" onClick={loadExample} className="tool-secondary">Load example</button>
+          )}
+          {hasLegacyDraft && (
+            <button type="button" onClick={() => hasInput ? setConfirmLegacy(true) : loadLegacy()} className="tool-secondary">Load saved CSV draft</button>
+          )}
+          {previous && <button type="button" onClick={undoReverse} className="tool-secondary">Undo reverse</button>}
+        </div>
+        {confirmLegacy && (
+          <div className="tool-toolbar">
+            <span className="text-sm">Replace the current editor draft with the saved CSV Converter draft?</span>
+            <button type="button" onClick={loadLegacy} className="tool-primary">Replace editor draft</button>
+            <button type="button" onClick={() => setConfirmLegacy(false)} className="tool-secondary">Cancel</button>
+          </div>
+        )}
+        <textarea
+          ref={editorRef}
+          value={input}
+          onChange={(event) => changeDraft({ input: event.target.value })}
+          placeholder="Paste CSV, JSON, YAML, or a text table"
+          spellCheck={false}
+          aria-label="Table text input"
+          aria-invalid={Boolean(parseError)}
+          aria-describedby={parseError ? errorId : undefined}
+          className="min-h-[min(50dvh,32rem)] w-full resize-y whitespace-pre bg-transparent p-3 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+        />
+        {parseError && <p id={errorId} role="alert" className="px-3 pb-3 text-sm text-red-700 dark:text-red-300">{parseError}</p>}
+      </div>
+
+      <div {...panelProps('Table')}>
+        {hasTypedCells && (
+          <p className="px-3 pt-2 text-sm text-slate-600 dark:text-slate-300">
+            Edited cells become text. Untouched values keep their original types.
+          </p>
+        )}
+        {step === 'Table' && hasTable && work && (
+          <TableGrid
+            sheet={work.sheet}
+            rowPage={{ index: clampPage(rowPage, work.sheet.rows.length, ROW_PAGE_SIZE), setIndex: setRowPage }}
+            columnPage={{ index: clampPage(columnPage, work.sheet.headers.length, COLUMN_PAGE_SIZE), setIndex: setColumnPage }}
+            widths={widths}
+            onWidths={setColumnWidths}
+            scroll={gridScroll}
+            onHeader={updateHeader}
+            onCell={updateCell}
+            onInsertRow={insertRow}
+            onDeleteRow={deleteRow}
+            onMoveRow={(row, delta) => move('row', row, delta)}
+            onInsertColumn={insertColumn}
+            onDeleteColumn={deleteColumn}
+            onMoveColumn={(column, delta) => move('column', column, delta)}
+            onOutput={() => openStep('Output', true)}
+          />
         )}
       </div>
 
-      <main className="flex-1 p-6 overflow-auto min-h-0 grid grid-cols-1 lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-6">
-        <div className={PANEL}>
-          <PanelHeader title="Input">
-            <button onClick={() => setInput('')} className={BUTTON}>Clear</button>
-          </PanelHeader>
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Paste a box-drawing (┌─┬─┐), ASCII (+---+), or Markdown table, then click Parse input"
-            spellCheck={false}
-            aria-label="Table text input"
-            className="flex-1 p-4 font-mono text-sm resize-none bg-transparent focus:outline-none dark:text-slate-100 whitespace-pre"
+      <div {...panelProps('Output')}>
+        {outputWork && (
+          <TableOutput
+            panelId={workspaceId}
+            sheet={outputWork.sheet}
+            format={outputFormat(outputWork, format)}
+            delimiter={delimiter}
+            separatorEveryRow={separatorEveryRow}
+            maxWidth={maxWidth}
+            onFormat={setFormat}
+            onDelimiter={setDelimiter}
+            onSeparator={setSeparatorEveryRow}
+            onMaxWidth={setMaxWidth}
+            onReverse={reverse}
+            onUndoReverse={previous ? undoReverse : undefined}
           />
-        </div>
-
-        <div className={PANEL}>
-          <PanelHeader title="Output">
-            <button onClick={handleCopy} disabled={!output} className={`${BUTTON} disabled:opacity-50`}>
-              {copied ? 'Copied!' : 'Copy'}
-            </button>
-          </PanelHeader>
-          <pre className="flex-1 p-4 font-mono text-sm overflow-auto dark:text-slate-100">{output || 'Edited table appears here.'}</pre>
-        </div>
-
-        <div className={`${PANEL} lg:col-span-2`}>
-          <PanelHeader title={hasTable ? `Editor — ${table.rows.length} rows × ${table.headers.length} columns` : 'Editor'}>
-            {hasTable && <button onClick={() => insertRow(table.rows.length)} className={BUTTON}>+ Row</button>}
-            {hasTable && <button onClick={() => insertColumn(table.headers.length)} className={BUTTON}>+ Column</button>}
-          </PanelHeader>
-          <div className="flex-1 overflow-auto p-4">
-            {!hasTable ? (
-              <p className="text-sm text-gray-500 dark:text-slate-400">Parse a table or start a new one to edit it here.</p>
-            ) : (
-              <table className="border-collapse">
-                <thead>
-                  <tr>
-                    <th />
-                    {table.headers.map((header, col) => (
-                      <th key={col} className="align-bottom p-0">
-                        <div className="flex justify-center gap-1 pb-1">
-                          <button onClick={() => insertColumn(col)} className={ICON_BUTTON} title="Insert column left" aria-label="Insert column left">←+</button>
-                          <button onClick={() => deleteColumn(col)} className={`${ICON_BUTTON} hover:text-red-500`} title="Delete column" aria-label="Delete column">✕</button>
-                          <button onClick={() => insertColumn(col + 1)} className={ICON_BUTTON} title="Insert column right" aria-label="Insert column right">+→</button>
-                        </div>
-                        <input
-                          value={header}
-                          onChange={(e) => updateHeader(col, e.target.value)}
-                          aria-label={`Header ${col + 1}`}
-                          className={`${CELL} font-semibold bg-gray-100 dark:bg-slate-700`}
-                        />
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {table.rows.map((row, rowIndex) => (
-                    <tr key={rowIndex}>
-                      <td className="pr-2 whitespace-nowrap">
-                        <button onClick={() => insertRow(rowIndex)} className={ICON_BUTTON} title="Insert row above" aria-label="Insert row above">↑+</button>
-                        <button onClick={() => insertRow(rowIndex + 1)} className={ICON_BUTTON} title="Insert row below" aria-label="Insert row below">↓+</button>
-                        <button onClick={() => moveRow(rowIndex, -1)} disabled={rowIndex === 0} className={`${ICON_BUTTON} disabled:opacity-30`} title="Move row up" aria-label="Move row up">▲</button>
-                        <button onClick={() => moveRow(rowIndex, 1)} disabled={rowIndex === table.rows.length - 1} className={`${ICON_BUTTON} disabled:opacity-30`} title="Move row down" aria-label="Move row down">▼</button>
-                        <button onClick={() => deleteRow(rowIndex)} className={`${ICON_BUTTON} hover:text-red-500`} title="Delete row" aria-label="Delete row">✕</button>
-                      </td>
-                      {row.map((cell, col) => (
-                        <td key={col} className="p-0">
-                          <input
-                            value={cell}
-                            onChange={(e) => updateCell(rowIndex, col, e.target.value)}
-                            aria-label={`Row ${rowIndex + 1}, column ${col + 1}`}
-                            className={CELL}
-                          />
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-      </main>
-    </div>
+        )}
+      </div>
+    </section>
   );
 }

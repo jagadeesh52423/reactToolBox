@@ -1,16 +1,8 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { IndentLevel, INDENT_LEVELS } from '../models/JsonModels';
-import {
-    FolderOpenIcon,
-    DownloadIcon,
-    SparklesIcon,
-    ClipboardIcon,
-    ClipboardCheckIcon,
-    ChevronDownIcon,
-    AlertCircleIcon
-} from '@/components/shared/Icons';
+import { FolderOpenIcon, DownloadIcon, SparklesIcon, ClipboardIcon, ChevronDownIcon, AlertCircleIcon } from '@/components/shared/Icons';
 import PanelHeader from '@/components/common/PanelHeader';
 import ToggleVisibilityButton from '@/components/common/ToggleVisibilityButton';
 import MonacoJsonEditor from '@/components/common/MonacoJsonEditor';
@@ -22,23 +14,18 @@ interface JsonInputPanelProps {
     showPrettifyOptions: boolean;
     isVisible: boolean;
     onJsonChange: (value: string) => void;
+    onClearInput: () => void;
+    onRestoreInput?: () => void;
     onPrettify: (indent: IndentLevel) => void;
     onTogglePrettify: () => void;
     onCopy: () => void;
     onFileUpload: (file: File) => void;
     onDownload: () => void;
     onToggleVisibility: () => void;
+    schemaOpen: boolean;
+    onSchemaOpen: () => void;
 }
 
-/**
- * JsonInputPanel Component - Professional Redesign
- *
- * Features:
- * - Line numbers in editor
- * - Modern icon-based toolbar
- * - Grouped actions with visual separators
- * - Smooth animations and hover effects
- */
 export default function JsonInputPanel({
     jsonInput,
     error,
@@ -46,152 +33,100 @@ export default function JsonInputPanel({
     showPrettifyOptions,
     isVisible,
     onJsonChange,
+    onClearInput,
+    onRestoreInput,
     onPrettify,
     onTogglePrettify,
     onCopy,
     onFileUpload,
     onDownload,
-    onToggleVisibility
+    onToggleVisibility, schemaOpen, onSchemaOpen
 }: JsonInputPanelProps) {
     const fileInputRef = useRef<HTMLInputElement>(null);
-    const [copied, setCopied] = useState(false);
 
-    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (file) {
-            onFileUpload(file);
-            e.target.value = '';
-        }
-    };
+    const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
 
-    const handleCopyClick = () => {
-        onCopy();
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-    };
-
-    const triggerFileUpload = () => {
-        fileInputRef.current?.click();
+        onFileUpload(file);
+        event.target.value = '';
     };
 
     return (
-        <div className="flex flex-col h-full rounded-xl border overflow-hidden shadow-xl" style={{ background: 'var(--jv-bg-panel)', borderColor: 'var(--jv-border)' }}>
-            {/* Header */}
+        <div className="tool-panel flex h-full min-h-0 flex-col" style={{ background: 'var(--jv-bg-panel)', borderColor: 'var(--jv-border)' }}>
             <PanelHeader title="JSON Input">
-                {/* Visibility Toggle */}
-                <div className="flex items-center gap-1 pr-2 border-r border-gray-300/50 dark:border-slate-600/50">
-                    <ToggleVisibilityButton
-                        isVisible={isVisible}
-                        onToggle={onToggleVisibility}
-                    />
-                </div>
-
-                {/* File Operations Group */}
-                <div className="flex items-center gap-1 pr-2 border-r border-gray-300/50 dark:border-slate-600/50">
-                        <input
-                            type="file"
-                            ref={fileInputRef}
-                            accept="application/json,.json"
-                            className="hidden"
-                            onChange={handleFileChange}
-                        />
-                        <button
-                            onClick={triggerFileUpload}
-                            className="p-2 rounded-lg text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-200/50 dark:hover:bg-slate-700/50 transition-all duration-200"
-                            title="Import JSON file"
-                        >
-                            <FolderOpenIcon size={18} />
-                        </button>
-                        <button
-                            onClick={onDownload}
-                            disabled={!jsonInput}
-                            className="p-2 rounded-lg text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-200/50 dark:hover:bg-slate-700/50 transition-all duration-200 disabled:opacity-30 disabled:cursor-not-allowed"
-                            title="Download JSON file"
-                        >
-                            <DownloadIcon size={18} />
-                        </button>
-                    </div>
-
-                {/* Format Operations Group */}
-                <div className="flex items-center gap-1 pl-2">
-                    {/* Prettify Dropdown */}
-                    <div className="relative">
-                            <button
-                                onClick={onTogglePrettify}
-                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-indigo-700 dark:text-slate-300 hover:text-indigo-900 dark:hover:text-white bg-indigo-100/50 dark:bg-indigo-600/20 hover:bg-indigo-200/50 dark:hover:bg-indigo-600/40 border border-indigo-300/50 dark:border-indigo-500/30 transition-all duration-200"
-                                title="Format JSON"
-                            >
-                                <SparklesIcon size={16} />
-                                <span className="text-sm font-medium">Format</span>
-                                <ChevronDownIcon
-                                    size={14}
-                                    className={`transition-transform duration-200 ${showPrettifyOptions ? 'rotate-180' : ''}`}
-                                />
-                            </button>
-
-                            {showPrettifyOptions && (
-                                <div className="absolute right-0 mt-2 z-20 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg shadow-xl p-3 min-w-[180px]">
-                                    <div className="text-xs text-gray-500 dark:text-slate-400 mb-2 font-medium uppercase tracking-wide">
-                                        Indentation
-                                    </div>
-                                    <div className="flex gap-1">
-                                        {INDENT_LEVELS.map((spaces) => (
-                                            <button
-                                                key={spaces}
-                                                onClick={() => onPrettify(spaces)}
-                                                className={`flex-1 px-3 py-2 rounded-md text-sm font-medium transition-all duration-200 ${
-                                                    indentLevel === spaces
-                                                        ? 'bg-indigo-600 text-white'
-                                                        : 'bg-gray-100 dark:bg-slate-700/50 text-gray-700 dark:text-slate-300 hover:bg-gray-200 dark:hover:bg-slate-600/50'
-                                                }`}
-                                            >
-                                                {spaces}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* Copy Button */}
-                        <button
-                            onClick={handleCopyClick}
-                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all duration-200 ${
-                                copied
-                                    ? 'bg-emerald-100/50 dark:bg-emerald-600/30 text-emerald-600 dark:text-emerald-400 border border-emerald-300/50 dark:border-emerald-500/30'
-                                    : 'text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white bg-gray-100/50 dark:bg-slate-700/30 hover:bg-gray-200/50 dark:hover:bg-slate-700/50 border border-gray-300/50 dark:border-slate-600/30'
-                            }`}
-                            title="Copy to clipboard"
-                        >
-                            {copied ? (
-                                <>
-                                    <ClipboardCheckIcon size={16} />
-                                    <span className="text-sm font-medium">Copied!</span>
-                                </>
-                            ) : (
-                                <>
-                                    <ClipboardIcon size={16} />
-                                    <span className="text-sm font-medium">Copy</span>
-                                </>
-                            )}
-                        </button>
-                </div>
+                <button type="button" className="tool-secondary" aria-expanded={schemaOpen} onClick={onSchemaOpen}>Validate</button>
+                <ToggleVisibilityButton isVisible={isVisible} onToggle={onToggleVisibility} className="tool-secondary" />
+                <input
+                    type="file"
+                    ref={fileInputRef}
+                    accept="application/json,.json"
+                    className="hidden"
+                    onChange={handleFileChange}
+                />
+                <button type="button" onClick={() => fileInputRef.current?.click()} className="tool-secondary" title="Import JSON file" aria-label="Import JSON file">
+                    <FolderOpenIcon size={16} />
+                </button>
+                <button type="button" onClick={onDownload} disabled={!jsonInput} className="tool-secondary" title="Download JSON file" aria-label="Download JSON file">
+                    <DownloadIcon size={16} />
+                </button>
+                <button type="button" onClick={onCopy} disabled={!jsonInput} className="tool-secondary" title="Copy to clipboard">
+                    <ClipboardIcon size={16} />
+                    Copy
+                </button>
+                <button
+                    type="button"
+                    onClick={onTogglePrettify}
+                    disabled={!jsonInput.trim() || Boolean(error)}
+                    aria-expanded={showPrettifyOptions}
+                    aria-controls="json-format-options"
+                    className="tool-secondary"
+                    title="Format JSON"
+                >
+                    <SparklesIcon size={16} />
+                    Format
+                    <ChevronDownIcon size={14} className={showPrettifyOptions ? 'rotate-180' : ''} />
+                </button>
+                <button
+                    type="button"
+                    className="tool-secondary"
+                    disabled={!jsonInput && !onRestoreInput}
+                    onClick={jsonInput ? onClearInput : onRestoreInput}
+                >
+                    {!jsonInput && onRestoreInput ? 'Restore cleared input' : 'Clear input'}
+                </button>
+                {jsonInput && onRestoreInput && (
+                    <button type="button" className="tool-secondary" onClick={onRestoreInput}>Restore cleared input</button>
+                )}
             </PanelHeader>
 
-            {/* Monaco Editor */}
-            <MonacoJsonEditor
-                value={jsonInput}
-                onChange={onJsonChange}
-                error={error}
-            />
+            {showPrettifyOptions && (
+                <div id="json-format-options" className="tool-toolbar shrink-0" role="group" aria-label="JSON indentation">
+                    <span className="text-sm">Spaces</span>
+                    {INDENT_LEVELS.map((spaces) => (
+                        <button
+                            key={spaces}
+                            type="button"
+                            onClick={() => onPrettify(spaces)}
+                            aria-pressed={indentLevel === spaces}
+                            className={indentLevel === spaces ? 'tool-primary' : 'tool-secondary'}
+                        >
+                            {spaces}
+                        </button>
+                    ))}
+                </div>
+            )}
 
-            {/* Error Display */}
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[inherit]">
+                <MonacoJsonEditor path="inmemory://reacttoolbox/document.json" label="JSON input" value={jsonInput} onChange={onJsonChange} error={error} />
+            </div>
+
             {error && (
-                <div className="px-4 py-3 bg-red-50 dark:bg-red-900/20 border-t border-red-200/50 dark:border-red-500/30 flex items-start gap-3">
-                    <AlertCircleIcon size={18} className="text-red-500 dark:text-red-400 flex-shrink-0 mt-0.5" />
-                    <div>
-                        <div className="text-red-600 dark:text-red-400 font-medium text-sm">Parse Error</div>
-                        <div className="text-red-500/80 dark:text-red-300/80 text-sm mt-0.5">{error}</div>
+                <div className="flex max-h-28 shrink-0 items-start gap-2 overflow-auto border-t border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
+                    <AlertCircleIcon size={16} className="mt-0.5 shrink-0" />
+                    <div className="min-w-0 break-words">
+                        <p className="font-medium">Parse Error</p>
+                        <p>{error}</p>
                     </div>
                 </div>
             )}

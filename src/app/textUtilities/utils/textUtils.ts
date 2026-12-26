@@ -7,45 +7,47 @@ export function toLowerCase(text: string): string {
   return text.toLowerCase();
 }
 
+// Splits on whitespace, _ , - and case changes (helloWorld, XMLHttp); other punctuation stays in the word.
+function splitWords(text: string, extraSeparators = ''): string[] {
+  return text
+    .replace(/([\p{Ll}\p{N}]\p{M}*)(?=\p{Lu})/gu, '$1 ')
+    .replace(/(\p{Lu}\p{M}*)(?=\p{Lu}\p{M}*\p{Ll})/gu, '$1 ')
+    .split(new RegExp(`[\\s_${extraSeparators}-]+`, 'u'))
+    .filter(Boolean);
+}
+
+// Each line is converted on its own, so a list of names stays a list.
+function convertLines(text: string, convert: (words: string[]) => string, extraSeparators?: string): string {
+  return text.replace(/[^\r\n]+/g, (line) => convert(splitWords(line, extraSeparators)));
+}
+
+function capitalize(word: string): string {
+  return word.toLowerCase().replace(/(?<![\p{L}\p{M}\p{N}]['’]?)\p{L}/gu, (letter) => letter.toUpperCase());
+}
+
 export function toTitleCase(text: string): string {
   return text.replace(
-    /\w\S*/g,
-    (word) => word.charAt(0).toUpperCase() + word.substring(1).toLowerCase()
+    /([\p{L}\p{N}_])(\S*)/gu,
+    (_, first: string, rest: string) => first.toUpperCase() + rest.toLowerCase()
   );
 }
 
 export function toCamelCase(text: string): string {
-  return text
-    .replace(/(?:^\w|[A-Z]|\b\w)/g, (word, index) => 
-      index === 0 ? word.toLowerCase() : word.toUpperCase()
-    )
-    .replace(/\s+/g, '')
-    .replace(/[-_]/g, '');
+  return convertLines(text, (words) =>
+    words.map((word, index) => index === 0 ? word.toLowerCase() : capitalize(word)).join('')
+  );
 }
 
 export function toPascalCase(text: string): string {
-  return text
-    .replace(/(?:^\w|[A-Z]|\b\w)/g, (word) => word.toUpperCase())
-    .replace(/\s+/g, '')
-    .replace(/[-_]/g, '');
+  return convertLines(text, (words) => words.map(capitalize).join(''));
 }
 
 export function toSnakeCase(text: string): string {
-  return text
-    .replace(/\s+/g, '_')
-    .replace(/[A-Z]/g, (match) => `_${match.toLowerCase()}`)
-    .replace(/^_/, '')
-    .replace(/-/g, '_')
-    .replace(/_+/g, '_');
+  return convertLines(text, (words) => words.join('_')).toLowerCase();
 }
 
 export function toKebabCase(text: string): string {
-  return text
-    .replace(/\s+/g, '-')
-    .replace(/[A-Z]/g, (match) => `-${match.toLowerCase()}`)
-    .replace(/^-/, '')
-    .replace(/_/g, '-')
-    .replace(/-+/g, '-');
+  return convertLines(text, (words) => words.join('-')).toLowerCase();
 }
 
 export function toSentenceCase(text: string): string {
@@ -53,30 +55,15 @@ export function toSentenceCase(text: string): string {
 }
 
 export function toConstantCase(text: string): string {
-  return text
-    .replace(/\s+/g, '_')
-    .replace(/[A-Z]/g, (match, index) => index > 0 ? `_${match}` : match)
-    .replace(/[-./]/g, '_')
-    .replace(/_+/g, '_')
-    .toUpperCase();
+  return convertLines(text, (words) => words.join('_'), './').toUpperCase();
 }
 
 export function toDotCase(text: string): string {
-  return text
-    .replace(/\s+/g, '.')
-    .replace(/[A-Z]/g, (match, index) => index > 0 ? `.${match.toLowerCase()}` : match.toLowerCase())
-    .replace(/[-_/]/g, '.')
-    .replace(/\.+/g, '.')
-    .toLowerCase();
+  return convertLines(text, (words) => words.join('.'), './').toLowerCase();
 }
 
 export function toPathCase(text: string): string {
-  return text
-    .replace(/\s+/g, '/')
-    .replace(/[A-Z]/g, (match, index) => index > 0 ? `/${match.toLowerCase()}` : match.toLowerCase())
-    .replace(/[-_.]/g, '/')
-    .replace(/\/+/g, '/')
-    .toLowerCase();
+  return convertLines(text, (words) => words.join('/'), './').toLowerCase();
 }
 
 export function toAlternatingCase(text: string): string {
@@ -100,8 +87,8 @@ export function trimWhitespace(text: string): string {
 
 export function removeExtraSpaces(text: string): string {
   return text
-    .replace(/\s+/g, ' ')
-    .replace(/\n\s*/g, '\n')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
     .trim();
 }
 
@@ -113,7 +100,7 @@ export function encodeURL(text: string): string {
 export function decodeURL(text: string): string {
   try {
     return decodeURIComponent(text);
-  } catch (error) {
+  } catch {
     return 'Error decoding URL: Invalid encoding';
   }
 }

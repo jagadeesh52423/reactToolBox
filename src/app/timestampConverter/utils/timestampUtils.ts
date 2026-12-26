@@ -10,46 +10,89 @@ export interface ConversionResult {
   value: string;
 }
 
+export type TimestampUnit = 'auto' | 'seconds' | 'milliseconds';
+
+const MILLISECONDS_PER_SECOND = 1000;
+const AUTO_MILLISECONDS_THRESHOLD = 100_000_000_000;
+
 /**
  * Parse user input into a Date object.
  *
- * Detection order:
- * 1. Numeric input less than 1e12 is treated as Unix seconds.
- * 2. Numeric input >= 1e12 is treated as Unix milliseconds.
- * 3. Falls back to Date.parse for ISO 8601 and other date strings.
- *
- * Returns null when the input cannot be parsed.
+ * Auto mode treats numeric magnitudes of 100 billion and above as milliseconds.
  */
-export function parseInput(input: string): Date | null {
+export function parseInput(input: string, unit: TimestampUnit = 'auto'): Date | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
 
-  // Try numeric (Unix timestamp)
   const num = Number(trimmed);
-  if (!isNaN(num) && isFinite(num)) {
-    if (num < 1e12) {
-      // Treat as Unix seconds
-      const d = new Date(num * 1000);
-      if (!isNaN(d.getTime())) return d;
-    } else {
-      // Treat as Unix milliseconds
-      const d = new Date(num);
-      if (!isNaN(d.getTime())) return d;
+  if (Number.isFinite(num)) {
+    const isMilliseconds = unit === 'milliseconds'
+      || (unit === 'auto' && Math.abs(num) >= AUTO_MILLISECONDS_THRESHOLD);
+    let milliseconds = num;
+    if (!isMilliseconds) {
+      // Shift decimals before parsing so Date won't truncate 1.001 seconds to 1000 ms.
+      milliseconds = /^[+-]?\d*\.\d+$/.test(trimmed)
+        ? Number(`${trimmed}e3`)
+        : num * MILLISECONDS_PER_SECOND;
     }
+    const date = new Date(milliseconds);
+    return Number.isNaN(date.getTime()) ? null : date;
   }
 
   // Try Date.parse (handles ISO 8601, RFC 2822, and common date strings)
   const parsed = new Date(trimmed);
-  if (!isNaN(parsed.getTime())) return parsed;
+  if (!isNaN(parsed.getTime()) && partsExist(trimmed)) return parsed;
 
   return null;
+}
+
+const TIME_PATTERN = /(\d{1,2}):(\d+)(?::(\d+)(?:\.\d+)?)?(?:\s*([ap])\.?m\b\.?)?(?:\s*(?:Z\b|(?:GMT|UTC)?\s*[+-](\d{1,2}):?(\d{2})?))?/gi;
+const MONTH_NAMES = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+// Date rolls impossible parts over (30 Feb becomes 1 Mar, 10:60 becomes 10:00), so check the text.
+function partsExist(text: string): boolean {
+  let timesExist = true;
+  const dateText = text
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(TIME_PATTERN, (_, hour, minute, second = '0', meridiem, zoneHour = '0', zoneMinute = '0') => {
+      if (+minute > 59 || +second > 59 || +zoneHour > 23 || +zoneMinute > 59) timesExist = false;
+      if (meridiem && (+hour < 1 || +hour > 12)) timesExist = false;
+      return ' ';
+    })
+    .replace(/(?:GMT|UTC)\s*[+-]\d+|\d+\s*[ap]\.?m\b/gi, ' ');
+
+  const numbers: string[] = dateText.match(/\d+/g) ?? [];
+  const monthName = dateText.match(new RegExp(`\\b(${MONTH_NAMES.join('|')})`, 'i'))?.[1];
+  let year: string | undefined;
+  let month: number;
+  let day: string | undefined;
+
+  if (monthName) {
+    month = MONTH_NAMES.indexOf(monthName.toLowerCase()) + 1;
+    day = numbers.find((value) => value.length <= 2);
+    year = numbers.find((value) => value.length > 2) ?? numbers.filter((value) => value !== day)[0];
+  } else {
+    const yearFirst = numbers[0]?.length > 2 || Number(numbers[0]) > 31;
+    const [first, second, third] = numbers;
+    [year, month, day] = yearFirst ? [first, Number(second), third] : [third, Number(first), second];
+  }
+  if (day === undefined) return timesExist;
+
+  // Without a year, Date assumes 2001; it reads two-digit years as 1950-2049.
+  let fullYear = Number(year ?? 2001);
+  if (year && year.length <= 2) fullYear += fullYear < 50 ? 2000 : 1900;
+  const lastDay = new Date(0);
+  lastDay.setUTCFullYear(fullYear, month, 0);
+  return timesExist && Number(day) <= lastDay.getUTCDate();
 }
 
 /**
  * Compute the ISO week number for a given date.
  */
-export function getISOWeekNumber(date: Date): number {
-  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+export function getISOWeekNumber(date: Date, timeZone?: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone }).formatToParts(date);
+  const field = (type: 'year' | 'month' | 'day') => Number(parts.find(part => part.type === type)?.value);
+  const d = new Date(Date.UTC(field('year'), field('month') - 1, field('day')));
   // Set to nearest Thursday: current date + 4 - current day number, with Sunday as 7
   const dayNum = d.getUTCDay() || 7;
   d.setUTCDate(d.getUTCDate() + 4 - dayNum);
@@ -109,7 +152,7 @@ export function computeConversions(date: Date, timezone: string): ConversionResu
         value: date.toUTCString(),
       },
       {
-        label: 'Local Date/Time',
+        label: `Date/Time (${timezone})`,
         value: date.toLocaleString('en-US', { timeZone: timezone }),
       },
       {
@@ -126,7 +169,7 @@ export function computeConversions(date: Date, timezone: string): ConversionResu
       },
       {
         label: 'Week of Year',
-        value: `Week ${getISOWeekNumber(date)}`,
+        value: `Week ${getISOWeekNumber(date, timezone)}`,
       },
     ];
   } catch {
@@ -143,7 +186,7 @@ export function computeConversions(date: Date, timezone: string): ConversionResu
 export function getTimezones(): string[] {
   try {
     if (typeof Intl !== 'undefined' && 'supportedValuesOf' in Intl) {
-      return (Intl as unknown as { supportedValuesOf: (key: string) => string[] }).supportedValuesOf('timeZone');
+      return ['UTC', ...Intl.supportedValuesOf('timeZone')];
     }
   } catch {
     // Fall through to the static list below.
@@ -178,5 +221,15 @@ export function getLocalTimezone(): string {
     return Intl.DateTimeFormat().resolvedOptions().timeZone;
   } catch {
     return 'UTC';
+  }
+}
+
+export function isValidTimezone(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value.trim() });
+    return true;
+  } catch {
+    return false;
   }
 }

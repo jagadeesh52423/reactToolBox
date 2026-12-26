@@ -1,7 +1,8 @@
 import { useState, useMemo, useCallback } from 'react';
 import { JSONValue, JsonPath, JsonValueType, PathSuggestion } from '../models/JsonModels';
-import { getJsonMutationService } from '../services/JsonMutationService';
-import { getJsonParserService } from '../services/JsonParserService';
+import { ExactNumber, isContainer } from '../../../lib/exactJson';
+import { jsonPath } from '../../jsonCompare/utils/compareJson';
+import { splitPath } from '../utils/userInput';
 
 export interface UseNavigateReturn {
   navigateText: string;
@@ -16,6 +17,7 @@ export interface UseNavigateReturn {
 function getValueType(value: JSONValue): JsonValueType {
   if (value === null) return JsonValueType.NULL;
   if (Array.isArray(value)) return JsonValueType.ARRAY;
+  if (value instanceof ExactNumber) return JsonValueType.NUMBER;
   switch (typeof value) {
     case 'string': return JsonValueType.STRING;
     case 'number': return JsonValueType.NUMBER;
@@ -31,13 +33,13 @@ function truncate(s: string, max: number = 40): string {
 
 function getAllPaths(data: JSONValue, path: JsonPath = []): PathSuggestion[] {
   const results: PathSuggestion[] = [];
-  if (data === null || typeof data !== 'object') return results;
+  if (!isContainer(data)) return results;
 
   const entries = Object.entries(data as Record<string, JSONValue>);
   for (const [key, value] of entries) {
     const childPath = [...path, key];
     const type = getValueType(value);
-    const pathString = childPath.join('.');
+    const pathString = childPath.reduce(jsonPath, '');
     let preview: string | undefined;
     if (type !== JsonValueType.OBJECT && type !== JsonValueType.ARRAY) {
       preview = truncate(String(value));
@@ -120,7 +122,7 @@ export function useNavigate(data: JSONValue | null): UseNavigateReturn {
 
     // Trailing dot → show children of matched prefix
     const hasTrailingDot = navigateText.endsWith('.');
-    const segments = input.split('.');
+    const segments = splitPath(input);
 
     if (hasTrailingDot) {
       // Find exact parent path and show its children

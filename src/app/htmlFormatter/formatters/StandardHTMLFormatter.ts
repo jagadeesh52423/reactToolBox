@@ -1,338 +1,174 @@
 import { IHTMLFormatter } from './IHTMLFormatter';
-import { HTMLToken, FormatOptions, TokenType, TagDisplayType } from '../models/HTMLToken';
+import { HTMLToken, FormatOptions, TokenType } from '../models/HTMLToken';
+import { HTMLTagConfig } from '../config/HTMLTagConfig';
+import { readAttributes } from '../parsers/HTMLTokenizer';
+
+// Inline styles that stop an element from being laid out as a block
+const NOT_BLOCK_STYLE = /(?:^|;)\s*(?:float\s*:|position\s*:\s*(?:absolute|fixed)|display\s*:\s*(?!(?:block|flex|grid|list-item|flow-root|table)\s*(?:[;!]|$)))/i;
+
+// Only cells and captions hold content; a browser moves anything else between these tags out of the table
+const TABLE_STRUCTURE = new Set(['table', 'colgroup', 'thead', 'tbody', 'tfoot', 'tr']);
+
+// Browsers flatten elements nested deeper than this, and indenting them would freeze the page
+const MAX_DEPTH = 512;
+
+// Characters of indentation; later lines get none, or a large and deep file would crash the tab
+const MAX_INDENTATION = 20_000_000;
 
 /**
  * Standard HTML formatter implementing the Strategy pattern
- * Provides standard indentation with proper handling of inline and block elements
+ *
+ * Changes only whitespace a browser does not render: a line break is added where the source
+ * already had whitespace or next to a block element, and raw text is copied as written.
  */
 export class StandardHTMLFormatter implements IHTMLFormatter {
-  private indentLevel: number = 0;
-  private indent: string = '';
-  private result: string = '';
-  private tokens: HTMLToken[] = [];
-  private currentIndex: number = 0;
+  private readonly tagConfig = HTMLTagConfig.getInstance();
 
   public getName(): string {
     return 'Standard Formatter';
   }
 
   public format(tokens: HTMLToken[], options: FormatOptions): string {
-    this.reset();
-    this.tokens = tokens;
-    this.indent = ' '.repeat(options.indentSize);
+    const { closeOf, ignored } = this.matchTags(tokens);
+    const openOf = new Map([...closeOf].map(([open, close]) => [close, open]));
 
-    for (this.currentIndex = 0; this.currentIndex < tokens.length; this.currentIndex++) {
-      const token = tokens[this.currentIndex];
-      this.processToken(token, options);
-    }
+    // Block tags whose surrounding whitespace is certainly not rendered
+    const isEdge = tokens.map((token, index) => this.isBlockTag(token) && !ignored.has(index)
+      && this.isLaidOutAsBlock(tokens[openOf.get(index) ?? index]));
 
-    return this.postProcess(this.result.trim());
-  }
+    // Tokens that belong on their own line, and how many of them precede each index
+    const ownLine = tokens.map((token) => this.isBlockTag(token) || this.isInvisible(token));
+    const ownLineCount = [0];
+    ownLine.forEach((isOwnLine) => ownLineCount.push(ownLineCount[ownLineCount.length - 1] + Number(isOwnLine)));
+    const isExpanded = (open: number) => ownLineCount[closeOf.get(open)!] > ownLineCount[open + 1];
 
-  private reset(): void {
-    this.indentLevel = 0;
-    this.result = '';
-    this.currentIndex = 0;
-  }
+    const touchesBlockBefore = this.touchesBlock(tokens, isEdge);
+    const touchesBlockAfter = this.touchesBlock([...tokens].reverse(), [...isEdge].reverse()).reverse();
 
-  private processToken(token: HTMLToken, options: FormatOptions): void {
-    switch (token.type) {
-      case TokenType.DOCTYPE:
-        this.handleDoctype(token);
-        break;
-      case TokenType.COMMENT:
-        this.handleComment(token);
-        break;
-      case TokenType.TAG_OPEN:
-        this.handleOpenTag(token);
-        break;
-      case TokenType.TAG_CLOSE:
-        this.handleCloseTag(token);
-        break;
-      case TokenType.TAG_SELF_CLOSING:
-        this.handleSelfClosingTag(token);
-        break;
-      case TokenType.TEXT:
-        this.handleText(token, options);
-        break;
-      case TokenType.RAW_TEXT:
-        this.handleRawText(token, options);
-        break;
-      default:
-        this.result += token.content;
-    }
-  }
+    const indent = ' '.repeat(options.indentSize);
+    let level = 0;
+    let indentation = 0;
+    let result = '';
 
-  private handleDoctype(token: HTMLToken): void {
-    this.result += token.content + '\n';
-  }
+    tokens.forEach((token, index) => {
+      const open = openOf.get(index);
+      if (open !== undefined && isExpanded(open)) level--;
 
-  private handleComment(token: HTMLToken): void {
-    this.result += this.getIndentation() + token.content + '\n';
-  }
+      const previous = tokens[index - 1];
+      // Nothing may be added next to raw text
+      const isRawEdge = token.type === TokenType.RAW_TEXT || previous?.type === TokenType.RAW_TEXT;
 
-  private handleOpenTag(token: HTMLToken): void {
-    if (token.displayType === TagDisplayType.INLINE) {
-      this.result += token.content;
-    } else {
-      // Check if this block element contains only inline content
-      const hasOnlyInlineContent = this.hasOnlyInlineContent(this.currentIndex);
+      if (previous && !isRawEdge) {
+        const keepsOneLine = (closeOf.has(index - 1) && !isExpanded(index - 1))
+          || (open !== undefined && !isExpanded(open));
+        const canBreak = token.spaceBefore || touchesBlockBefore[index - 1] || touchesBlockAfter[index];
+        const wantsBreak = ownLine[index - 1] || ownLine[index]
+          || (closeOf.has(index - 1) && isExpanded(index - 1))
+          || (open !== undefined && isExpanded(open));
 
-      if (hasOnlyInlineContent) {
-        // Keep on same line, don't add newline or increase indent
-        this.result += this.getIndentation() + token.content;
-      } else {
-        // Normal block formatting
-        this.result += this.getIndentation() + token.content + '\n';
-        this.indentLevel++;
+        if (canBreak && wantsBreak && !keepsOneLine) {
+          const lineIndent = indentation < MAX_INDENTATION ? indent.repeat(level) : '';
+          indentation += lineIndent.length;
+          result += '\n' + lineIndent;
+        } else if (token.spaceBefore && !isEdge[index] && !isEdge[index - 1]) {
+          result += ' ';
+        }
       }
-    }
-  }
 
-  private handleCloseTag(token: HTMLToken): void {
-    if (token.displayType === TagDisplayType.INLINE) {
-      this.result += token.content;
-    } else {
-      // Check if the previous opening tag had only inline content
-      const openingIndex = this.findMatchingOpenTag(this.currentIndex, token.tagName || '');
-      const hadOnlyInlineContent = openingIndex >= 0 && this.hasOnlyInlineContent(openingIndex);
-
-      if (hadOnlyInlineContent) {
-        // Close on same line
-        this.result += token.content + '\n';
-      } else {
-        // Normal block formatting
-        this.indentLevel = Math.max(0, this.indentLevel - 1);
-        this.result += this.getIndentation() + token.content + '\n';
+      result += token.content;
+      // Only tags with a closing tag indent, so void and unclosed ones such as <br> or <li> do not count
+      if (closeOf.has(index) && isExpanded(index) && ++level > MAX_DEPTH) {
+        throw new Error(`tags are nested more than ${MAX_DEPTH} levels deep`);
       }
-    }
-  }
-
-  private handleSelfClosingTag(token: HTMLToken): void {
-    if (token.displayType === TagDisplayType.INLINE) {
-      this.result += token.content;
-    } else {
-      this.result += this.getIndentation() + token.content + '\n';
-    }
-  }
-
-  private handleText(token: HTMLToken, options: FormatOptions): void {
-    const trimmedContent = token.content.trim();
-    if (!trimmedContent) return;
-
-    const prevToken = this.getPreviousToken();
-    const nextToken = this.getNextToken();
-
-    // Check if we're inside a block element that has only inline content
-    const inInlineOnlyBlock = this.isInInlineOnlyBlock();
-
-    // Check if we're directly inside an inline element
-    const inInlineContext = this.isInInlineContext();
-
-    // Check if this is simple content between block tags (e.g., <h1>Title</h1>)
-    const isSimpleBlockContent =
-      prevToken?.type === TokenType.TAG_OPEN &&
-      prevToken?.displayType === TagDisplayType.BLOCK &&
-      nextToken?.type === TokenType.TAG_CLOSE &&
-      prevToken?.tagName === nextToken?.tagName;
-
-    if (inInlineOnlyBlock || inInlineContext || isSimpleBlockContent) {
-      // Keep inline - don't add indentation or newlines
-      this.result += token.content;
-    } else {
-      // Add as a separate line with indentation
-      this.result += this.getIndentation() + trimmedContent + '\n';
-    }
-  }
-
-  /**
-   * Handles raw text content (script, style, textarea, pre)
-   * Preserves whitespace and formatting, but re-indents the block
-   */
-  private handleRawText(token: HTMLToken, options: FormatOptions): void {
-    const content = token.content;
-    if (!content) return;
-
-    // Check if this is simple single-line content (keep inline)
-    const trimmedContent = content.trim();
-    const isSingleLine = !trimmedContent.includes('\n');
-
-    if (isSingleLine) {
-      // Keep on same line as opening tag
-      this.result += trimmedContent;
-      return;
-    }
-
-    // Multi-line content: re-indent properly
-    const baseIndent = this.getIndentation();
-    const lines = content.split('\n');
-
-    // Find the minimum indentation in the original content (excluding empty lines)
-    let minIndent = Infinity;
-    for (const line of lines) {
-      if (line.trim()) {
-        const leadingSpaces = line.match(/^(\s*)/)?.[1].length || 0;
-        minIndent = Math.min(minIndent, leadingSpaces);
-      }
-    }
-    if (minIndent === Infinity) minIndent = 0;
-
-    // Re-indent each line
-    const reindentedLines = lines.map((line) => {
-      if (!line.trim()) {
-        return ''; // Empty lines stay empty
-      }
-      // Remove the original minimum indent and add our base indent
-      const trimmedLine = line.slice(minIndent);
-      return baseIndent + trimmedLine;
     });
 
-    // Add newline before content if not already present
-    if (!this.result.endsWith('\n')) {
-      this.result += '\n';
-    }
-
-    this.result += reindentedLines.join('\n');
-
-    // Ensure we end with a newline
-    if (!this.result.endsWith('\n')) {
-      this.result += '\n';
-    }
+    return result;
   }
 
-  private isInInlineContext(): boolean {
-    // Look backward to see if we have unclosed inline tags
-    for (let i = this.currentIndex - 1; i >= 0; i--) {
-      const token = this.tokens[i];
-      if (token.type === TokenType.TAG_OPEN && token.displayType === TagDisplayType.INLINE) {
-        // Check if it's been closed
-        let depth = 1;
-        for (let j = i + 1; j < this.currentIndex; j++) {
-          const checkToken = this.tokens[j];
-          if (checkToken.tagName === token.tagName) {
-            if (checkToken.type === TokenType.TAG_OPEN) depth++;
-            if (checkToken.type === TokenType.TAG_CLOSE) depth--;
-          }
+  /**
+   * Maps each opening tag that has a closing tag to that tag's index; unclosed and stray tags are left out.
+   * `ignored` holds the tags a browser drops or moves: stray closing tags, nested forms, table parts outside a
+   * table, and the tags of a table with content outside its cells, which a browser puts before the table.
+   */
+  private matchTags(tokens: HTMLToken[]): { closeOf: Map<number, number>; ignored: Set<number> } {
+    const closeOf = new Map<number, number>();
+    const ignored = new Set<number>();
+    const stack: number[] = [];
+    const openCount = new Map<string, number>();
+    const isOpen = (name: string) => Boolean(openCount.get(name));
+    // Rows or cells pasted without their table are still formatted as such
+    const first = tokens.find((token) => !this.isInvisible(token));
+    const isTableFragment = this.tagConfig.isTablePart(first?.tagName ?? '');
+    const tables: { tags: number[]; hasMisplaced: boolean }[] = [];
+
+    tokens.forEach((token, index) => {
+      const name = token.tagName ?? '';
+      const isTableTag = name === 'table' || this.tagConfig.isTablePart(name);
+      const parent = tokens[stack[stack.length - 1]]?.tagName ?? '';
+      if (name === 'table' && token.type === TokenType.TAG_OPEN) tables.push({ tags: [], hasMisplaced: false });
+      const table = tables[tables.length - 1];
+      if (table && isTableTag) {
+        table.tags.push(index);
+      } else if (table && TABLE_STRUCTURE.has(parent) && name !== 'form' && token.type !== TokenType.TAG_CLOSE
+        && !this.isInvisible(token)) {
+        table.hasMisplaced = true;
+      }
+
+      const isOpening = token.type === TokenType.TAG_OPEN || token.type === TokenType.TAG_SELF_CLOSING;
+      if (isOpening && ((name === 'form' && isOpen(name))
+        || (this.tagConfig.isTablePart(name) && !isOpen('table') && !isTableFragment))) {
+        ignored.add(index);
+      } else if (token.type === TokenType.TAG_OPEN) {
+        stack.push(index);
+        openCount.set(name, (openCount.get(name) ?? 0) + 1);
+      } else if (token.type === TokenType.TAG_CLOSE) {
+        if (!isOpen(name)) {
+          ignored.add(index);
+          return;
         }
-        if (depth > 0) return true; // Still open
+        let open: number;
+        do {
+          open = stack.pop()!;
+          openCount.set(tokens[open].tagName!, openCount.get(tokens[open].tagName!)! - 1);
+        } while (tokens[open].tagName !== name);
+        closeOf.set(open, index);
+        if (name === 'table' && tables.pop()?.hasMisplaced) table.tags.forEach((tag) => ignored.add(tag));
       }
+    });
+    tables.filter(({ hasMisplaced }) => hasMisplaced).forEach(({ tags }) => tags.forEach((tag) => ignored.add(tag)));
 
-      // Stop at block elements
-      if (token.displayType === TagDisplayType.BLOCK) {
-        break;
-      }
-    }
-    return false;
-  }
-
-  private getPreviousToken(): HTMLToken | null {
-    return this.currentIndex > 0 ? this.tokens[this.currentIndex - 1] : null;
-  }
-
-  private getNextToken(): HTMLToken | null {
-    return this.currentIndex < this.tokens.length - 1
-      ? this.tokens[this.currentIndex + 1]
-      : null;
-  }
-
-  private getIndentation(): string {
-    return this.indent.repeat(Math.max(0, this.indentLevel));
+    return { closeOf, ignored };
   }
 
   /**
-   * Checks if a block element (at the given index) contains only inline content
-   * This helps us determine if we should keep everything on one line
+   * For each token: is it, or is it reachable through invisible tokens from, a block edge or the
+   * document edge? Whitespace there is not rendered.
    */
-  private hasOnlyInlineContent(openTagIndex: number): boolean {
-    const openToken = this.tokens[openTagIndex];
-    if (!openToken.tagName) return false;
+  private touchesBlock(tokens: HTMLToken[], isEdge: boolean[]): boolean[] {
+    let touches = true;
+    return tokens.map((token, index) => {
+      if (isEdge[index]) touches = true;
+      else if (!this.isInvisible(token)) touches = false;
+      return touches;
+    });
+  }
 
-    // Find the matching closing tag
-    let depth = 1;
-    for (let i = openTagIndex + 1; i < this.tokens.length; i++) {
-      const token = this.tokens[i];
-
-      if (token.tagName === openToken.tagName) {
-        if (token.type === TokenType.TAG_OPEN) {
-          depth++;
-        } else if (token.type === TokenType.TAG_CLOSE) {
-          depth--;
-          if (depth === 0) {
-            // Found the matching closing tag
-            // Check all tokens between open and close
-            for (let j = openTagIndex + 1; j < i; j++) {
-              const innerToken = this.tokens[j];
-              // If we find any block element, return false
-              if (
-                innerToken.displayType === TagDisplayType.BLOCK &&
-                innerToken.type === TokenType.TAG_OPEN
-              ) {
-                return false;
-              }
-              // If we find RAW_TEXT with multiple lines, treat as block
-              if (innerToken.type === TokenType.RAW_TEXT) {
-                const content = innerToken.content;
-                if (content.includes('\n') && content.trim().split('\n').length > 1) {
-                  return false;
-                }
-              }
-            }
-            // All content is inline or text
-            return true;
-          }
-        }
-      }
-    }
-
-    return false;
+  private isBlockTag(token: HTMLToken): boolean {
+    return token.type !== TokenType.RAW_TEXT && this.tagConfig.isBlockBoundary(token.tagName ?? '');
   }
 
   /**
-   * Finds the index of the matching opening tag for a closing tag
+   * False for a block tag that is hidden or taken out of the flow, so that the text around it may join up,
+   * and for <summary>: Firefox shows a space after its marker.
    */
-  private findMatchingOpenTag(closeTagIndex: number, tagName: string): number {
-    let depth = 1;
-    for (let i = closeTagIndex - 1; i >= 0; i--) {
-      const token = this.tokens[i];
-      if (token.tagName === tagName) {
-        if (token.type === TokenType.TAG_CLOSE) {
-          depth++;
-        } else if (token.type === TokenType.TAG_OPEN) {
-          depth--;
-          if (depth === 0) {
-            return i;
-          }
-        }
-      }
-    }
-    return -1;
+  private isLaidOutAsBlock({ tagName = '', content }: HTMLToken): boolean {
+    const { attributes } = readAttributes(content, tagName.length + 1);
+    return tagName !== 'dialog' && tagName !== 'summary' && !attributes.has('hidden') && !attributes.has('popover')
+      && !NOT_BLOCK_STYLE.test(attributes.get('style') ?? '');
   }
 
-  /**
-   * Checks if we're currently inside a block element that contains only inline content
-   */
-  private isInInlineOnlyBlock(): boolean {
-    // Find the nearest unclosed block tag
-    for (let i = this.currentIndex - 1; i >= 0; i--) {
-      const token = this.tokens[i];
-
-      if (token.type === TokenType.TAG_OPEN && token.displayType === TagDisplayType.BLOCK) {
-        // Check if this block tag has only inline content
-        return this.hasOnlyInlineContent(i);
-      } else if (token.type === TokenType.TAG_CLOSE && token.displayType === TagDisplayType.BLOCK) {
-        // We've passed a closing block tag, so we're not inside one
-        return false;
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Post-processing to clean up specific patterns
-   */
-  private postProcess(html: string): string {
-    // The formatter should now handle inline-only content correctly,
-    // so we don't need aggressive post-processing
-    return html;
+  private isInvisible(token: HTMLToken): boolean {
+    return token.type === TokenType.COMMENT || token.type === TokenType.DOCTYPE
+      || this.tagConfig.isInvisible(token.tagName ?? '');
   }
 }

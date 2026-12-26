@@ -1,213 +1,127 @@
 'use client';
-import React, { useState, useRef, useMemo } from 'react';
+
+import { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
+import { searchTools, type Tool, type ToolCategory } from '@/lib/tools';
+import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
 
-export type ToolCategory = 'Data & JSON' | 'Text' | 'Web & Code' | 'Design & Visual' | 'Utilities';
+export const Favorites = createContext<{ paths: string[]; toggle: (path: string) => void }>({
+  paths: [], toggle: () => {},
+});
 
-export interface Tool {
-  name: string;
-  path: string;
-  description: string;
-  icon: string;
-  category: ToolCategory;
-}
-
-export const tools: Tool[] = [
-  {
-    name: 'JSON Visualizer',
-    path: '/jsonVisualizer',
-    description: 'Interactive JSON viewer with search and edit capabilities',
-    icon: '{ }',
-    category: 'Data & JSON',
-  },
-  {
-    name: 'JSON Compare',
-    path: '/jsonCompare',
-    description: 'Compare two JSON objects and see their differences',
-    icon: '⇄',
-    category: 'Data & JSON',
-  },
-  {
-    name: 'CSV Converter',
-    path: '/csvConverter',
-    description: 'Convert between CSV, JSON, and YAML formats',
-    icon: ',.;',
-    category: 'Data & JSON',
-  },
-  {
-    name: 'Text Table Editor',
-    path: '/textTable',
-    description: 'Edit box-drawing, ASCII, or Markdown text tables in a grid',
-    icon: '┼',
-    category: 'Data & JSON',
-  },
-  {
-    name: 'Text Compare',
-    path: '/textCompare',
-    description: 'Compare two text snippets and see their differences',
-    icon: '≎',
-    category: 'Text',
-  },
-  {
-    name: 'Text Utilities',
-    path: '/textUtilities',
-    description: 'Text transformations, case conversion, encoding, and more',
-    icon: 'Aa',
-    category: 'Text',
-  },
-  {
-    name: 'Markdown Preview',
-    path: '/markdownPreview',
-    description: 'Live markdown editor with rendered preview',
-    icon: 'MD',
-    category: 'Text',
-  },
-  {
-    name: 'HTML Formatter',
-    path: '/htmlFormatter',
-    description: 'Format and beautify HTML code with syntax highlighting',
-    icon: '</>',
-    category: 'Web & Code',
-  },
-  {
-    name: 'Regex Tester',
-    path: '/regexTester',
-    description: 'Test and debug regular expressions with live matching',
-    icon: '.*',
-    category: 'Web & Code',
-  },
-  {
-    name: 'Base64 Codec',
-    path: '/base64',
-    description: 'Encode and decode Base64 text and files',
-    icon: 'B64',
-    category: 'Web & Code',
-  },
-  {
-    name: 'Color Picker',
-    path: '/colorPicker',
-    description: 'Advanced color selection tool with format conversion',
-    icon: '🎨',
-    category: 'Design & Visual',
-  },
-  {
-    name: 'Mermaid Editor',
-    path: '/mermaidEditor',
-    description: 'Create beautiful diagrams with Mermaid syntax and download as SVG',
-    icon: '📊',
-    category: 'Design & Visual',
-  },
-  {
-    name: 'Cron Parser',
-    path: '/cronParser',
-    description: 'Parse cron expressions and see next run times',
-    icon: '@:',
-    category: 'Utilities',
-  },
-  {
-    name: 'UUID Generator',
-    path: '/uuidGenerator',
-    description: 'Generate UUIDs, nanoids, and other unique IDs',
-    icon: '#!',
-    category: 'Utilities',
-  },
-  {
-    name: 'Timestamp Converter',
-    path: '/timestampConverter',
-    description: 'Convert between Unix timestamps and date formats',
-    icon: 'T#',
-    category: 'Utilities',
-  },
-];
-
-export const categoryOrder: ToolCategory[] = [
-  'Data & JSON',
-  'Text',
-  'Web & Code',
-  'Design & Visual',
-  'Utilities',
-];
-
-interface ToolsNavigationProps {
-  showTitle?: boolean;
-  vertical?: boolean;
-  onNavigate?: () => void;
-}
-
-const ToolsNavigation: React.FC<ToolsNavigationProps> = ({ showTitle = true, vertical = true, onNavigate }) => {
-  const pathname = usePathname();
-  const [search, setSearch] = useState('');
-  const searchInputRef = useRef<HTMLInputElement>(null);
-
-  const filteredTools = useMemo(() => {
-    if (!search.trim()) return tools;
-    const query = search.trim().toLowerCase();
-    return tools.filter(
-      (t) =>
-        t.name.toLowerCase().includes(query) ||
-        t.description.toLowerCase().includes(query) ||
-        t.category.toLowerCase().includes(query)
-    );
-  }, [search]);
-
-  return (
-    <nav aria-label="Developer tools" className={`${showTitle ? 'p-4' : 'p-0'} rounded-lg`}>
-      {showTitle && <h2 className="text-lg font-bold mb-3">Available Tools</h2>}
-
-      {/* Sidebar Search */}
-      {vertical && (
-        <div className="relative mb-3 px-1">
-          <input
-            ref={searchInputRef}
-            type="search"
-            aria-label="Search tools"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search tools…"
-            className="w-full pl-3 pr-11 py-2.5 text-sm rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-          />
-          {search && (
-            <button
-              aria-label="Clear tool search"
-              onClick={() => { setSearch(''); searchInputRef.current?.focus(); }}
-              className="absolute right-1 h-10 w-10 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-sm"
-            >
-              ✕
-            </button>
-          )}
-        </div>
-      )}
-
-      <div className={vertical ? 'flex flex-col gap-1' : 'grid grid-cols-2 md:grid-cols-3 gap-3'}>
-        {filteredTools.length === 0 && (
-          <div className="text-sm text-gray-500 dark:text-gray-400 px-3 py-2">
-            No tools found. Try a name or category.
-          </div>
-        )}
-        {filteredTools.map((tool) => {
-          const isActive = pathname === tool.path;
-          return (
-            <Link
-              key={tool.path}
-              href={tool.path}
-              onClick={onNavigate}
-              aria-current={isActive ? 'page' : undefined}
-              title={tool.description}
-              className={`min-h-11 py-2 px-3 rounded-lg transition-colors flex items-center gap-2 ${
-                isActive
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-white dark:bg-gray-700 hover:bg-blue-100 dark:hover:bg-gray-600'
-              }`}
-            >
-              <div className="w-8 shrink-0 text-center text-lg font-mono">{tool.icon}</div>
-              <div className="text-sm font-medium">{tool.name}</div>
-            </Link>
-          );
-        })}
-      </div>
-    </nav>
-  );
+const colors: Record<ToolCategory, string> = {
+  'Data & JSON': 'bg-blue-100 text-blue-700 dark:bg-blue-400/15 dark:text-blue-300',
+  Text: 'bg-teal-100 text-teal-800 dark:bg-teal-400/15 dark:text-teal-300',
+  'Web & Code': 'bg-violet-100 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300',
+  'Design & Visual': 'bg-rose-100 text-rose-700 dark:bg-rose-400/15 dark:text-rose-300',
+  Utilities: 'bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300',
 };
 
-export default ToolsNavigation;
+export function ToolIcon({ tool, small = false }: { tool: Tool; small?: boolean }) {
+  return <span aria-hidden="true" className={['inline-grid place-items-center shrink-0 rounded-lg font-mono font-semibold', small ? 'size-7 text-xs' : 'size-10 text-base', colors[tool.category]].join(' ')}>{tool.icon}</span>;
+}
+
+export function FavoriteButton({ tool }: { tool: Tool }) {
+  const { paths, toggle } = useContext(Favorites);
+  const active = paths.includes(tool.path);
+  const label = active ? 'Remove ' + tool.name + ' from favorites' : 'Add ' + tool.name + ' to favorites';
+  return (
+    <button type="button" onClick={() => toggle(tool.path)} title={label} aria-label={label}
+      className={'grid size-11 shrink-0 place-items-center rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/40 ' + (active ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 hover:text-amber-700 dark:text-slate-300 dark:hover:text-amber-300')}>
+      <svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" fill={active ? 'currentColor' : 'none'} aria-hidden="true">
+        <path d="m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1Z"/>
+      </svg>
+    </button>
+  );
+}
+
+export function ToolSwitcher() {
+  const { paths } = useContext(Favorites);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const router = useRouter();
+  const pathname = usePathname();
+  const [query, setQuery] = useState('');
+  const [index, setIndex] = useState(0);
+  const results = searchTools(query, paths);
+  const show = useCallback(() => {
+    setQuery('');
+    setIndex(0);
+    dialog.current?.showModal();
+    input.current?.focus();
+    dialog.current?.querySelector('ul')?.scrollTo(0, 0);
+  }, []);
+  useKeyboardShortcut('k', show);
+
+  useEffect(() => {
+    if (dialog.current?.open) document.getElementById('option-' + index)?.scrollIntoView({ block: 'nearest' });
+  }, [index, query]);
+
+  function openTool(tool: Tool) {
+    dialog.current?.close();
+    router.push(tool.path);
+  }
+
+  return (
+    <>
+      <button type="button" onClick={show} aria-label="Find a tool" aria-keyshortcuts="Control+K Meta+K" title="Find a tool (Ctrl or ⌘ K)" className="tool-secondary min-h-11 min-w-11 px-2 sm:px-3">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <span className="hidden sm:inline">Find a tool</span>
+        <kbd aria-hidden="true" className="hidden rounded bg-slate-100 px-1.5 py-0.5 text-xs md:inline dark:bg-slate-800">Ctrl / ⌘ K</kbd>
+      </button>
+      <dialog ref={dialog} aria-label="Find a tool" className="tool-panel m-auto max-h-[90dvh] w-[min(94vw,34rem)] overflow-auto text-slate-900 backdrop:bg-slate-950/50 dark:text-white"
+        onClick={e => { if (e.target === e.currentTarget) dialog.current?.close(); }}>
+        <div className="flex gap-2 border-b border-slate-200 p-3 dark:border-slate-700">
+          <input ref={input} value={query} onChange={e => { setQuery(e.target.value); setIndex(0); }} placeholder="Search tools or tasks…" aria-label="Find a tool"
+            role="combobox" aria-expanded="true" aria-controls="tool-results" aria-autocomplete="list" aria-activedescendant={results[index] ? 'option-' + index : undefined}
+            className="tool-field min-w-0 flex-1 !text-base sm:!text-sm"
+            onKeyDown={e => {
+              if (e.nativeEvent.isComposing || !results.length) return;
+              if (e.key === 'Enter' && results[index]) openTool(results[index]);
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                setIndex((index + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length);
+              }
+            }}/>
+          <button type="button" aria-label="Close search" onClick={() => dialog.current?.close()} className="tool-secondary min-h-11">Esc</button>
+        </div>
+        <ul role="listbox" aria-label="Tools" id="tool-results" className="max-h-[55dvh] overflow-y-auto overscroll-contain p-2">
+          {results.map((tool, i) => (
+            <li role="option" aria-selected={i === index} id={'option-' + i} key={tool.path}
+              onClick={() => openTool(tool)} className="flex items-center gap-3 cursor-pointer p-3 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 aria-selected:bg-blue-100 dark:aria-selected:bg-blue-950">
+              <ToolIcon tool={tool} small/><span className="min-w-0 flex-1 text-sm font-medium">{tool.name}</span>
+              {tool.path === pathname && <span className="text-xs text-slate-600 dark:text-slate-300">Current</span>}
+              {paths.includes(tool.path) && <span aria-label="Favorite" className="text-amber-700 dark:text-amber-300">★</span>}
+              <span className="text-xs text-slate-500 dark:text-slate-400 hidden sm:block">{tool.category}</span>
+            </li>
+          ))}
+        </ul>
+        {!results.length && <p role="status" className="p-5 pt-1 text-sm">No tools found. Try “diff” or “epoch”.</p>}
+        <p className="flex flex-wrap justify-center gap-x-3 gap-y-1 border-t border-slate-200 p-3 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-400">
+          <span><kbd>Ctrl / ⌘ K</kbd> to search</span>
+          <span><kbd>↑ ↓</kbd> to navigate</span>
+          <span><kbd>Enter</kbd> to open</span>
+        </p>
+      </dialog>
+    </>
+  );
+}
+
+export default function ToolsNavigation() {
+  const pathname = usePathname();
+  const { paths } = useContext(Favorites);
+  return (
+    <nav aria-label="Developer tools" className="p-3">
+      {searchTools('', paths).map((tool, i) => (
+        <div key={tool.path}>
+          {(i === 0 || i === paths.length) && <h2 className="px-3 pt-3 pb-2 text-xs uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">{i < paths.length ? 'Favorites' : 'Tools'}</h2>}
+          <Link href={tool.path} aria-current={pathname === tool.path ? 'page' : undefined} title={tool.description}
+            className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800 aria-[current=page]:bg-blue-100 aria-[current=page]:text-blue-900 dark:aria-[current=page]:bg-blue-950 dark:aria-[current=page]:text-blue-200">
+            <ToolIcon tool={tool} small/>{tool.name}
+          </Link>
+        </div>
+      ))}
+    </nav>
+  );
+}

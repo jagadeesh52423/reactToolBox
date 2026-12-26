@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { ThemeMode, ResolvedTheme, ThemeContextValue, THEME_STORAGE_KEY } from '@/types/theme';
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
+const DARK_THEME_MEDIA_QUERY = '(prefers-color-scheme: dark)';
 
 /**
  * Hook to access theme context
@@ -39,7 +40,7 @@ export function ThemeProvider({ children, defaultTheme = 'auto' }: ThemeProvider
     // Get system preference
     const getSystemTheme = useCallback((): ResolvedTheme => {
         if (typeof window === 'undefined') return 'light';
-        return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        return window.matchMedia(DARK_THEME_MEDIA_QUERY).matches ? 'dark' : 'light';
     }, []);
 
     // Resolve theme based on mode
@@ -61,14 +62,23 @@ export function ThemeProvider({ children, defaultTheme = 'auto' }: ThemeProvider
     // Set theme handler
     const setTheme = useCallback((newTheme: ThemeMode) => {
         setThemeState(newTheme);
-        localStorage.setItem(THEME_STORAGE_KEY, newTheme);
         applyTheme(resolveTheme(newTheme));
+        try {
+            window.localStorage.setItem(THEME_STORAGE_KEY, newTheme);
+        } catch {
+            // Keep the active theme when the browser prevents persistence.
+        }
     }, [applyTheme, resolveTheme]);
 
     // Initialize on mount
     useEffect(() => {
-        const stored = localStorage.getItem(THEME_STORAGE_KEY) as ThemeMode | null;
-        const initialTheme = stored || defaultTheme;
+        let initialTheme = defaultTheme;
+        try {
+            const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+            if (stored === 'light' || stored === 'dark' || stored === 'auto') initialTheme = stored;
+        } catch {
+            // The default follows the system preference when storage is blocked.
+        }
         setThemeState(initialTheme);
         applyTheme(resolveTheme(initialTheme));
         setMounted(true);
@@ -78,7 +88,7 @@ export function ThemeProvider({ children, defaultTheme = 'auto' }: ThemeProvider
     useEffect(() => {
         if (!mounted) return;
 
-        const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+        const mediaQuery = window.matchMedia(DARK_THEME_MEDIA_QUERY);
         const handleChange = () => {
             if (theme === 'auto') {
                 applyTheme(getSystemTheme());

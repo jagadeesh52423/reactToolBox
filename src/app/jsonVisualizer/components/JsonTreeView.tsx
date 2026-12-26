@@ -8,16 +8,17 @@ import JsonPrimitiveEditor from './JsonPrimitiveEditor';
 import ContextMenu, { ContextMenuItem } from './ContextMenu';
 import HighlightedText from './HighlightedText';
 import AddNodeForm from './AddNodeForm';
+import { isContainer, stringifyExact } from '@/lib/exactJson';
+import { jsonPath } from '../../jsonCompare/utils/compareJson';
 import {
-    ChevronDownIcon,
     ChevronRightIcon,
     ExpandIcon,
     CollapseIcon,
     ClipboardIcon,
     TrashIcon,
-    BracesIcon,
-    BracketsIcon
 } from '@/components/shared/Icons';
+
+const TREE_ACTION = 'inline-flex size-9 shrink-0 items-center justify-center rounded hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 dark:hover:bg-slate-800 [@media(hover:hover)]:size-6';
 
 interface ContextMenuState {
     visible: boolean;
@@ -34,17 +35,17 @@ interface JsonTreeViewProps {
     searchOptions: SearchOptions;
     onDelete: (path: JsonPath) => void;
     onUpdate: (path: JsonPath, value: JSONValue) => void;
+    onCopy: (text: string) => void;
     focusedPath?: JsonPath | null;
     onFocusChange?: (path: JsonPath | null) => void;
     onAdd?: (parentPath: JsonPath, key: string, value: JSONValue) => void;
 }
 
 const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
-    ({ data, level = 1, path = [], searchOptions, onDelete, onUpdate, focusedPath, onFocusChange, onAdd }, ref) => {
+    ({ data, level = 1, path = [], searchOptions, onDelete, onUpdate, onCopy, focusedPath, onFocusChange, onAdd }, ref) => {
         const [isExpanded, setIsExpanded] = useState(true);
         const [isHighlighted, setIsHighlighted] = useState(false);
         const [isFiltered, setIsFiltered] = useState(false);
-        const [showCopied, setShowCopied] = useState(false);
         const [showAddForm, setShowAddForm] = useState(false);
         const [contextMenu, setContextMenu] = useState<ContextMenuState>({
             visible: false,
@@ -60,7 +61,7 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
         const parserService = getJsonParserService();
         const searchService = getJsonSearchService();
 
-        const isFocused = focusedPath && path.join('.') === focusedPath.join('.');
+        const isFocused = focusedPath && JSON.stringify(path) === JSON.stringify(focusedPath);
 
         // Auto-expand if this node is an ancestor of the focused path
         useEffect(() => {
@@ -157,11 +158,11 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
                 setIsFiltered(false);
             }
 
-            if (hasAnyMatch && typeof data === 'object' && data !== null) {
+            if (hasAnyMatch && isContainer(data)) {
                 setIsExpanded(true);
             }
 
-            if (typeof data === 'object' && data !== null) {
+            if (isContainer(data)) {
                 Object.entries(data).forEach(([key]) => {
                     const childRef = childrenRefs.current[key];
                     if (childRef?.search) {
@@ -190,29 +191,18 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
             setIsExpanded(!isExpanded);
         };
 
-        const copySubtree = () => {
-            try {
-                const json = JSON.stringify(data, null, 2);
-                navigator.clipboard.writeText(json);
-                setShowCopied(true);
-                setTimeout(() => setShowCopied(false), 1500);
-            } catch (error) {
-                console.error('Failed to copy:', error);
-            }
-        };
-
-        const handleCopyPath = (key: string) => {
-            const fullPath = [...path, key].join('.');
-            navigator.clipboard.writeText(fullPath);
+        const openAddForm = () => {
+            setIsExpanded(true);
+            setShowAddForm(true);
         };
 
         const handleContextMenu = (e: React.MouseEvent, key: string, value: JSONValue) => {
             e.preventDefault();
             e.stopPropagation();
 
-            const fullPath = [...path, key].join('.');
-            const valueStr = typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
-            const fieldJson = JSON.stringify({ [key]: value }, null, 2);
+            const fullPath = [...path, key].reduce(jsonPath, '');
+            const valueStr = isContainer(value) ? stringifyExact(value, 2) : String(value);
+            const fieldJson = stringifyExact({ [key]: value }, 2);
 
             const items: ContextMenuItem[] = [
                 { label: 'Copy Key', value: key },
@@ -308,16 +298,23 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
                             e.currentTarget.style.background = '';
                         }
                     }}
-                    role="treeitem"
+                    role="treeitem" aria-selected={Boolean(isFocused)}
                     aria-expanded={isExpanded}
                 >
                     {/* Expand/Collapse Icon */}
-                    <div
-                        className={`transition-transform duration-200 ${isExpanded ? 'rotate-90' : 'rotate-0'}`}
+                    <button
+                        type="button"
+                        aria-label={isExpanded ? 'Collapse node' : 'Expand node'}
+                        aria-expanded={isExpanded}
+                        className={TREE_ACTION}
                         style={{ color: 'var(--jv-text-muted)' }}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            toggleCurrentLevel();
+                        }}
                     >
-                        <ChevronRightIcon size={12} />
-                    </div>
+                        <ChevronRightIcon size={14} className={isExpanded ? 'rotate-90' : ''} />
+                    </button>
 
                     {/* Bracket */}
                     <span className="text-sm" style={{ color: 'var(--jv-bracket)', fontFamily: 'var(--jv-font-mono)' }}>
@@ -345,17 +342,18 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
                     </span>
 
                     {/* Action Buttons */}
-                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity ml-1">
+                    <div className="ml-1 flex shrink-0 items-center gap-0.5 [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
                         <button
                             onClick={(e) => {
                                 e.stopPropagation();
                                 expandSubtree();
                             }}
-                            className="p-0.5 rounded transition-colors"
+                            className={TREE_ACTION}
                             style={{ color: 'var(--jv-text-muted)' }}
                             onMouseEnter={(e) => e.currentTarget.style.color = 'var(--jv-accent)'}
                             onMouseLeave={(e) => e.currentTarget.style.color = 'var(--jv-text-muted)'}
                             title="Expand all"
+                            aria-label="Expand all children"
                         >
                             <ExpandIcon size={12} />
                         </button>
@@ -364,24 +362,24 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
                                 e.stopPropagation();
                                 collapseSubtree();
                             }}
-                            className="p-0.5 rounded transition-colors"
+                            className={TREE_ACTION}
                             style={{ color: 'var(--jv-text-muted)' }}
                             onMouseEnter={(e) => e.currentTarget.style.color = 'var(--jv-text-primary)'}
                             onMouseLeave={(e) => e.currentTarget.style.color = 'var(--jv-text-muted)'}
                             title="Collapse all"
+                            aria-label="Collapse all children"
                         >
                             <CollapseIcon size={12} />
                         </button>
                         <button
                             onClick={(e) => {
                                 e.stopPropagation();
-                                copySubtree();
+                                onCopy(stringifyExact(data, 2));
                             }}
-                            className="p-0.5 rounded transition-colors"
-                            style={{ color: showCopied ? 'var(--jv-success)' : 'var(--jv-text-muted)' }}
-                            onMouseEnter={(e) => { if (!showCopied) e.currentTarget.style.color = 'var(--jv-accent)'; }}
-                            onMouseLeave={(e) => { if (!showCopied) e.currentTarget.style.color = 'var(--jv-text-muted)'; }}
+                            className={TREE_ACTION}
+                            style={{ color: 'var(--jv-text-muted)' }}
                             title="Copy subtree"
+                            aria-label="Copy subtree"
                         >
                             <ClipboardIcon size={12} />
                         </button>
@@ -389,11 +387,12 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
                             <button
                                 onClick={(e) => {
                                     e.stopPropagation();
-                                    setShowAddForm(true);
+                                    openAddForm();
                                 }}
-                                className="p-0.5 rounded transition-colors"
+                                className={TREE_ACTION}
                                 style={{ color: 'var(--jv-success)' }}
                                 title="Add child node"
+                                aria-label="Add child node"
                             >
                                 <span className="text-sm font-bold">+</span>
                             </button>
@@ -410,7 +409,7 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
                             style={{ background: 'var(--jv-connector)' }}
                         />
 
-                        {items.map(([key, value], index) => {
+                        {items.map(([key, value]) => {
                             if (!searchService.shouldItemBeVisible(key, value, searchOptions)) {
                                 return null;
                             }
@@ -433,7 +432,7 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
                                             onContextMenu={(e) => handleContextMenu(e, key, value)}
                                             onMouseEnter={(e) => e.currentTarget.style.background = 'var(--jv-bg-hover)'}
                                             onMouseLeave={(e) => e.currentTarget.style.background = ''}
-                                            role="treeitem"
+                                            role="treeitem" aria-selected={false}
                                         >
                                             {/* Delete Button */}
                                             <button
@@ -441,11 +440,12 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
                                                     e.stopPropagation();
                                                     onDelete([...path, key]);
                                                 }}
-                                                className="opacity-0 group-hover/item:opacity-100 p-0.5 rounded transition-all"
+                                                className={`${TREE_ACTION} [@media(hover:hover)]:opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100`}
                                                 style={{ color: 'var(--jv-text-muted)' }}
                                                 onMouseEnter={(e) => e.currentTarget.style.color = 'var(--jv-danger)'}
                                                 onMouseLeave={(e) => e.currentTarget.style.color = 'var(--jv-text-muted)'}
                                                 title="Delete"
+                                                aria-label={`Delete ${key}`}
                                             >
                                                 <TrashIcon size={10} />
                                             </button>
@@ -475,13 +475,14 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
                                             <button
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    handleCopyPath(key);
+                                                    onCopy([...path, key].reduce(jsonPath, ''));
                                                 }}
-                                                className="opacity-0 group-hover/item:opacity-100 p-0.5 rounded transition-all"
+                                                className={`${TREE_ACTION} [@media(hover:hover)]:opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100`}
                                                 style={{ color: 'var(--jv-text-muted)' }}
                                                 onMouseEnter={(e) => e.currentTarget.style.color = 'var(--jv-accent)'}
                                                 onMouseLeave={(e) => e.currentTarget.style.color = 'var(--jv-text-muted)'}
-                                                title={`Copy path: ${[...path, key].join('.')}`}
+                                                title={`Copy path: ${[...path, key].reduce(jsonPath, '')}`}
+                                                aria-label={`Copy path for ${key}`}
                                             >
                                                 <ClipboardIcon size={10} />
                                             </button>
@@ -501,6 +502,7 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
                                                         searchOptions={searchOptions}
                                                         onDelete={onDelete}
                                                         onUpdate={onUpdate}
+                                                        onCopy={onCopy}
                                                         focusedPath={focusedPath}
                                                         onFocusChange={onFocusChange}
                                                         onAdd={onAdd}
@@ -525,6 +527,7 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
                                                 searchOptions={searchOptions}
                                                 onDelete={onDelete}
                                                 onUpdate={onUpdate}
+                                                onCopy={onCopy}
                                                 focusedPath={focusedPath}
                                                 onFocusChange={onFocusChange}
                                                 onAdd={onAdd}
@@ -563,9 +566,9 @@ const JsonTreeView = forwardRef<JsonTreeViewRef, JsonTreeViewProps>(
                         x={contextMenu.x}
                         y={contextMenu.y}
                         items={contextMenu.items}
-                        onSelect={() => {}}
+                        onSelect={(item) => onCopy(item.value)}
                         onClose={closeContextMenu}
-                        onAddChild={onAdd ? () => setShowAddForm(true) : undefined}
+                        onAddChild={onAdd ? openAddForm : undefined}
                     />
                 )}
             </div>

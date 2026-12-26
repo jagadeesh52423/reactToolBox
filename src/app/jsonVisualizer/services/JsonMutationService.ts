@@ -16,9 +16,12 @@ import {
     JSONObject,
     JsonPath,
     MutationResult,
-    MutationType
 } from '../models/JsonModels';
+import { isContainer } from '../../../lib/exactJson';
 import { getJsonParserService } from './JsonParserService';
+
+const duplicateKey = (key: string): MutationResult =>
+    ({ success: false, data: null, error: `Key "${key}" already exists` });
 
 export class JsonMutationService {
     private static instance: JsonMutationService | null = null;
@@ -228,7 +231,8 @@ export class JsonMutationService {
             if (parentPath.length === 0) {
                 if (Array.isArray(cloned)) {
                     cloned.push(value);
-                } else if (typeof cloned === 'object' && cloned !== null) {
+                } else if (isContainer(cloned)) {
+                    if (Object.hasOwn(cloned, key)) return duplicateKey(key);
                     (cloned as JSONObject)[key] = value;
                 } else {
                     return { success: false, data: null, error: 'Cannot add to primitive value' };
@@ -247,7 +251,8 @@ export class JsonMutationService {
 
             if (Array.isArray(current)) {
                 current.push(value);
-            } else if (typeof current === 'object' && current !== null) {
+            } else if (isContainer(current)) {
+                if (Object.hasOwn(current, key)) return duplicateKey(key);
                 (current as JSONObject)[key] = value;
             } else {
                 return { success: false, data: null, error: 'Target is not an object or array' };

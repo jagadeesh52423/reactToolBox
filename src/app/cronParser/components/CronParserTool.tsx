@@ -22,7 +22,9 @@ export default function CronParserTool() {
 
     const initialExpr = urlExpr || '*/5 * * * *';
     const [expression, setExpressionRaw] = useState(initialExpr);
+    const [isClientReady, setIsClientReady] = useState(false);
 
+    useEffect(() => setIsClientReady(true), []);
     // Restore from localStorage when no URL param is present (after hydration)
     useEffect(() => {
         if (!urlExpr && storedExpr && storedExpr !== '*/5 * * * *') {
@@ -56,9 +58,10 @@ export default function CronParserTool() {
 
     const parseResult = useMemo(() => parseCronExpression(expression), [expression]);
     const nextRuns = useMemo(() => {
+        if (!isClientReady) return null;
         if (!parseResult.isValid) return [];
         return getNextRuns(expression, 10);
-    }, [expression, parseResult.isValid]);
+    }, [expression, isClientReady, parseResult.isValid]);
 
     const handleExpressionChange = useCallback((value: string) => {
         setExpression(value);
@@ -68,59 +71,41 @@ export default function CronParserTool() {
         if (parsed) {
             setBuilderValues(parsed);
         }
-    }, []);
+    }, [setExpression]);
 
     const handleBuilderChange = useCallback((field: string, value: string) => {
-        setBuilderValues(prev => {
-            const updated = { ...prev, [field]: value };
-            const newExpression = builderToExpression(updated, fieldCount);
-            setExpression(newExpression);
-            return updated;
-        });
-    }, [fieldCount]);
-
-    const handlePresetSelect = useCallback((preset: string) => {
-        setExpression(preset);
-        const detectedCount = detectFieldCount(preset);
-        setFieldCount(detectedCount);
-        const parsed = expressionToBuilder(preset);
-        if (parsed) {
-            setBuilderValues(parsed);
-        }
-    }, []);
+        const updated = { ...builderValues, [field]: value };
+        setBuilderValues(updated);
+        setExpression(builderToExpression(updated, fieldCount));
+    }, [builderValues, fieldCount, setExpression]);
 
     const handleFieldCountChange = useCallback((newCount: CronFieldCount) => {
         setFieldCount(newCount);
         const newExpr = builderToExpression(builderValues, newCount);
         setExpression(newExpr);
-    }, [builderValues]);
+    }, [builderValues, setExpression]);
 
     return (
-        <div className="h-[var(--tool-content-height)] flex flex-col bg-gradient-to-br from-gray-50 via-gray-100 to-gray-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-            <main className="flex-1 p-6 overflow-hidden min-h-0">
-                <div className="w-full h-full">
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-full">
-                        <CronInputPanel
-                            expression={expression}
-                            builderValues={builderValues}
-                            fieldCount={fieldCount}
-                            onExpressionChange={handleExpressionChange}
-                            onBuilderChange={handleBuilderChange}
-                            onPresetSelect={handlePresetSelect}
-                            onFieldCountChange={handleFieldCountChange}
-                            error={parseResult.error}
-                        />
-                        <CronResultsPanel
-                            description={parseResult.description}
-                            error={parseResult.error}
-                            isValid={parseResult.isValid}
-                            nextRuns={nextRuns}
-                            expression={expression}
-                            fieldCount={parseResult.fieldCount}
-                        />
-                    </div>
-                </div>
-            </main>
-        </div>
+        <section className="tool-page grid min-h-[var(--tool-content-height)] items-start gap-4 p-3 sm:p-4 lg:grid-cols-2">
+            <CronInputPanel
+                expression={expression}
+                builderValues={builderValues}
+                fieldCount={fieldCount}
+                onExpressionChange={handleExpressionChange}
+                onBuilderChange={handleBuilderChange}
+                onPresetSelect={handleExpressionChange}
+                onFieldCountChange={handleFieldCountChange}
+                error={parseResult.error}
+                description={parseResult.description}
+                currentYear={isClientReady ? new Date().getFullYear() : null}
+            />
+            <CronResultsPanel
+                description={parseResult.description}
+                isValid={parseResult.isValid}
+                nextRuns={nextRuns}
+                expression={expression}
+                fieldCount={parseResult.fieldCount}
+            />
+        </section>
     );
 }

@@ -1,9 +1,10 @@
 'use client';
 
 import React from 'react';
+import CopyButton from '@/components/common/CopyButton';
 import PanelHeader from '@/components/common/PanelHeader';
 import CronPresets from './CronPresets';
-import { CronFieldCount } from '../utils/cronUtils';
+import { CronFieldCount, getYearOptions } from '../utils/cronUtils';
 
 interface BuilderValues {
   second: string;
@@ -24,6 +25,8 @@ interface CronInputPanelProps {
   onPresetSelect: (expression: string) => void;
   onFieldCountChange: (count: CronFieldCount) => void;
   error: string | null;
+  description: string;
+  currentYear: number | null;
 }
 
 interface BuilderField {
@@ -115,7 +118,7 @@ const BUILDER_FIELDS: BuilderField[] = [
   {
     key: 'dayOfWeek',
     label: 'Day of Week',
-    placeholder: '0-6 or SUN-SAT',
+    placeholder: '0-7 or SUN-SAT',
     visibleIn: [5, 6, 7],
     options: [
       { label: 'Every day (*)', value: '*' },
@@ -135,13 +138,7 @@ const BUILDER_FIELDS: BuilderField[] = [
     label: 'Year',
     placeholder: '1970-2099',
     visibleIn: [7],
-    options: [
-      { label: 'Every year (*)', value: '*' },
-      { label: '2025', value: '2025' },
-      { label: '2026', value: '2026' },
-      { label: '2027', value: '2027' },
-      { label: '2025-2030', value: '2025-2030' },
-    ],
+    options: [{ label: 'Every year (*)', value: '*' }],
   },
 ];
 
@@ -160,86 +157,82 @@ export default function CronInputPanel({
   onPresetSelect,
   onFieldCountChange,
   error,
+  description,
+  currentYear,
 }: CronInputPanelProps) {
-  const visibleFields = BUILDER_FIELDS.filter(f => f.visibleIn.includes(fieldCount));
+  const yearOptions = currentYear === null ? [] : getYearOptions(currentYear).map(value => ({ label: value, value }));
+  const visibleFields = BUILDER_FIELDS
+    .filter(f => f.visibleIn.includes(fieldCount))
+    .map(f => f.key === 'year' ? { ...f, options: [...f.options, ...yearOptions] } : f);
 
   return (
-    <div className="bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden flex flex-col">
+    <div className="tool-panel min-w-0">
       <PanelHeader title="Cron Expression" />
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-5">
-        {/* Field Count Selector */}
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Mode:</span>
-          <div className="flex rounded-lg bg-gray-100 dark:bg-slate-700/50 p-0.5">
-            {([5, 6, 7] as CronFieldCount[]).map((count) => (
-              <button
-                key={count}
-                type="button"
-                onClick={() => onFieldCountChange(count)}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                  fieldCount === count
-                    ? 'bg-white dark:bg-slate-600 text-blue-600 dark:text-blue-400 shadow-sm'
-                    : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
-                }`}
-              >
-                {count === 5 ? 'Standard (5)' : count === 6 ? 'Seconds (6)' : 'Full (7)'}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Raw Expression Input */}
+      <div className="space-y-3 p-3 sm:p-4">
         <div>
-          <label htmlFor="cron-expression" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">
-            Expression
-          </label>
-          <input
-            id="cron-expression"
-            type="text"
-            value={expression}
-            onChange={(e) => onExpressionChange(e.target.value)}
-            placeholder={fieldCount === 5 ? '* * * * *' : fieldCount === 6 ? '0 * * * * *' : '0 * * * * * *'}
-            aria-label="Cron expression input"
-            className={`w-full px-4 py-3 rounded-lg font-mono text-lg bg-white dark:bg-slate-800 border text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 transition-colors ${
-              error
-                ? 'border-red-300 dark:border-red-500/50 focus:ring-red-500/30'
-                : 'border-gray-200 dark:border-slate-700 focus:ring-blue-500/30'
-            }`}
-          />
-          <div className="flex justify-between mt-1.5 text-[10px] font-mono text-gray-400 dark:text-gray-500 px-1">
-            {FIELD_LABELS[fieldCount].map((label) => (
-              <span key={label}>{label}</span>
-            ))}
+          <label htmlFor="cron-expression" className="sr-only">Expression</label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              id="cron-expression"
+              type="text"
+              value={expression}
+              onChange={(e) => onExpressionChange(e.target.value)}
+              placeholder={FIELD_LABELS[fieldCount].map(() => '*').join(' ')}
+              className="tool-field min-w-0 flex-1 font-mono"
+              aria-invalid={!!error}
+              aria-describedby={error ? 'cron-expression-error' : 'cron-expression-fields'}
+              spellCheck={false}
+            />
+            <CopyButton text={expression} ariaLabel="Copy expression" disabled={!expression.trim()} />
           </div>
+          <p id="cron-expression-fields" className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+            {FIELD_LABELS[fieldCount].join(' · ')}
+          </p>
 
           {error && (
-            <div className="mt-2 p-3 rounded border bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-500/30 text-red-500 dark:text-red-400 text-sm">
+            <p id="cron-expression-error" className="mt-2 text-sm text-red-700 dark:text-red-300">
               {error}
-            </div>
+            </p>
+          )}
+          {!error && description && (
+            <p className="mt-2 rounded-md bg-blue-50 p-2.5 text-sm font-medium text-blue-900 dark:bg-blue-950 dark:text-blue-100">
+              {description}
+            </p>
           )}
         </div>
 
-        {/* Named Values Hint */}
-        <div className="text-[10px] text-gray-400 dark:text-gray-500 bg-gray-50 dark:bg-slate-800/50 rounded-lg px-3 py-2">
-          Supports named values: MON-SUN for days, JAN-DEC for months
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Cron field count">
+          {([5, 6, 7] as CronFieldCount[]).map((count) => (
+            <button
+              key={count}
+              type="button"
+              onClick={() => onFieldCountChange(count)}
+              aria-pressed={fieldCount === count}
+              className={fieldCount === count ? 'tool-primary' : 'tool-secondary'}
+            >
+              {count === 5 ? 'Standard (5)' : count === 6 ? 'Seconds (6)' : 'Full (7)'}
+            </button>
+          ))}
         </div>
 
-        {/* Presets */}
-        <CronPresets onSelect={onPresetSelect} currentExpression={expression} fieldCount={fieldCount} />
+        <details className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-700">
+          <summary className="cursor-pointer py-1 text-sm font-medium">Presets</summary>
+          <div className="mt-2">
+            <CronPresets onSelect={onPresetSelect} currentExpression={expression} fieldCount={fieldCount} currentYear={currentYear} />
+          </div>
+        </details>
 
-        {/* Interactive Builder */}
-        <div>
-          <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">
-            Interactive Builder
-          </label>
+        <details className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-700">
+          <summary className="cursor-pointer py-1 text-sm font-medium">Interactive builder</summary>
+          <p className="my-2 text-xs text-slate-600 dark:text-slate-400">Use SUN–SAT for days and JAN–DEC for months.</p>
           <div className="space-y-2">
             {visibleFields.map((field) => (
               <div
                 key={field.key}
-                className="flex items-center gap-3 bg-white dark:bg-slate-800 rounded-lg p-2.5 border border-gray-200/50 dark:border-slate-700/50"
+                className="grid grid-cols-[minmax(0,1fr)_4rem] items-center gap-2 rounded-lg bg-white p-2.5 dark:bg-slate-800 sm:flex sm:gap-3 border border-gray-200/50 dark:border-slate-700/50"
               >
-                <span className="text-xs font-medium text-gray-600 dark:text-gray-300 w-24 flex-shrink-0">
+                <span className="text-xs font-medium text-gray-600 dark:text-gray-300 col-span-2 sm:w-24 sm:shrink-0">
                   {field.label}
                 </span>
                 <select
@@ -255,7 +248,7 @@ export default function CronInputPanel({
                   }}
                   aria-label={`Select ${field.label}`}
                   title={`Select value for ${field.label}`}
-                  className="flex-1 px-2 py-1.5 rounded bg-gray-50 dark:bg-slate-700 border border-gray-200 dark:border-slate-600 text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
+                  className="w-full min-w-0 flex-1 px-2 sm:w-auto py-1.5 rounded bg-gray-50 dark:bg-slate-700 border border-gray-200 dark:border-slate-600 text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
                 >
                   {field.options.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -275,12 +268,12 @@ export default function CronInputPanel({
                   placeholder={field.placeholder}
                   aria-label={`Custom value for ${field.label}`}
                   title={`Enter custom value for ${field.label}`}
-                  className="w-20 px-2 py-1.5 rounded bg-gray-50 dark:bg-slate-700 border border-gray-200 dark:border-slate-600 text-sm font-mono text-gray-800 dark:text-gray-200 text-center focus:outline-none focus:ring-1 focus:ring-blue-500/30"
+                  className="w-full min-w-0 px-2 sm:w-20 py-1.5 rounded bg-gray-50 dark:bg-slate-700 border border-gray-200 dark:border-slate-600 text-sm font-mono text-gray-800 dark:text-gray-200 text-center focus:outline-none focus:ring-1 focus:ring-blue-500/30"
                 />
               </div>
             ))}
           </div>
-        </div>
+        </details>
       </div>
     </div>
   );

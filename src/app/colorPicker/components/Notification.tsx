@@ -13,7 +13,7 @@ interface NotificationProps {
 }
 
 export const Notification: React.FC<NotificationProps> = ({ notification }) => {
-  if (!notification) return null;
+  if (!notification) return <div role="status" />;
 
   const bgColor =
     notification.type === 'success'
@@ -24,7 +24,8 @@ export const Notification: React.FC<NotificationProps> = ({ notification }) => {
 
   return (
     <div
-      className={`fixed top-4 right-4 z-50 border-l-4 p-4 rounded shadow-lg ${bgColor} animate-fade-in-down`}
+      role="status"
+      className={`fixed top-4 right-4 left-4 sm:left-auto z-50 border-l-4 p-4 rounded shadow-lg ${bgColor} animate-fade-in-down`}
     >
       <div className="flex items-center gap-2">
         {notification.type === 'success' && (

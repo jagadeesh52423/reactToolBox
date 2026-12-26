@@ -28,7 +28,7 @@ export const ColorPalettes: React.FC<ColorPalettesProps> = ({
   return (
     <div className="space-y-6">
       <div>
-        <label className="block mb-3 text-lg font-medium">Color Palettes</label>
+        <h2 className="mb-3 text-sm font-medium">Color Palettes</h2>
         <div className="flex gap-2 mb-4 flex-wrap">
           {(Object.keys(palettes) as PaletteName[]).map((paletteName) => (
             <button
@@ -38,35 +38,38 @@ export const ColorPalettes: React.FC<ColorPalettesProps> = ({
                   ? 'bg-blue-500 text-white'
                   : 'bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-gray-200'
               }`}
+              aria-pressed={selectedPalette === paletteName}
               onClick={() => onPaletteChange(paletteName)}
             >
               {paletteName}
             </button>
           ))}
         </div>
-        <div className="grid grid-cols-6 md:grid-cols-9 gap-2">
+        <div className="grid grid-cols-6 sm:grid-cols-8 gap-2">
           {palettes[selectedPalette].map((color, index) => (
             <button
               key={index}
-              className="w-full aspect-square rounded border-2 border-gray-300 hover:border-gray-500 dark:border-slate-600 dark:hover:border-slate-400 hover:scale-105 transition-all"
+              className="w-full aspect-square rounded border-2 border-gray-300 hover:border-gray-500 dark:border-slate-600 dark:hover:border-slate-400 focus-visible:outline-offset-2"
               style={{ backgroundColor: color }}
               onClick={() => onColorSelect(color)}
               title={color}
+              aria-label={`Select color ${color}`}
             />
           ))}
         </div>
       </div>
 
       <div>
-        <label className="block mb-3 text-lg font-medium">CSS Named Colors (Sample)</label>
-        <div className="grid grid-cols-6 md:grid-cols-12 gap-2">
+        <h2 className="mb-3 text-sm font-medium">CSS Named Colors (Sample)</h2>
+        <div className="grid grid-cols-6 sm:grid-cols-8 gap-2">
           {cssColors.map((color, index) => (
             <button
               key={index}
-              className="w-full aspect-square rounded border-2 border-gray-300 hover:border-gray-500 dark:border-slate-600 dark:hover:border-slate-400 hover:scale-105 transition-all"
+              className="w-full aspect-square rounded border-2 border-gray-300 hover:border-gray-500 dark:border-slate-600 dark:hover:border-slate-400 focus-visible:outline-offset-2"
               style={{ backgroundColor: color }}
               onClick={() => onColorSelect(color)}
               title={color}
+              aria-label={`Select color ${color}`}
             />
           ))}
         </div>

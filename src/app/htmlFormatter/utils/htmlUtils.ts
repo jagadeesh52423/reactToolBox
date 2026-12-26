@@ -5,7 +5,7 @@ export function formatHtml(html: string, indentSize: number = 2): string {
   const indent = ' '.repeat(indentSize);
 
   // Normalize whitespace but be more careful about preserving meaningful spaces
-  let cleaned = html.replace(/\s+/g, ' ').trim();
+  const cleaned = html.replace(/\s+/g, ' ').trim();
 
 
   // Self-closing tags
@@ -201,14 +201,6 @@ export function formatHtml(html: string, indentSize: number = 2): string {
 }
 
 /**
- * Helper function to get the last opened tag from a line
- */
-function getLastOpenTag(line: string): string {
-  const tagMatch = line.match(/<([a-zA-Z][a-zA-Z0-9]*)[^>]*>(?!.*<\/\1>)$/i);
-  return tagMatch ? tagMatch[1].toLowerCase() : '';
-}
-
-/**
  * Basic HTML syntax highlighting
  */
 export function highlightHtml(code: string): string {
@@ -238,7 +230,7 @@ export function highlightHtml(code: string): string {
 
       if (attributes) {
         // Style attributes
-        let styledAttributes = attributes.replace(
+        const styledAttributes = attributes.replace(
           /([\w-]+)(=)(".*?"|'.*?')/g,
           '<span class="text-purple-600">$1</span><span class="text-gray-600">$2</span><span class="text-green-600">$3</span>'
         );

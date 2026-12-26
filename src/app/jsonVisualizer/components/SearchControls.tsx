@@ -2,6 +2,7 @@
 
 import { SearchOptions } from '../models/JsonModels';
 import { SearchIcon } from '@/components/shared/Icons';
+import { JSON_SEARCH_SHORTCUT } from '../hooks/useCommandPalette';
 
 interface SearchControlsProps {
     searchOptions: SearchOptions;
@@ -23,18 +24,20 @@ export default function SearchControls({
     onOpenPalette,
 }: SearchControlsProps) {
     return (
-        <div
-            className="flex items-center gap-3 px-4 py-2 border-b cursor-pointer transition-colors"
+        <button
+            type="button"
+            className="flex w-full shrink-0 items-center gap-2 border-b px-3 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-500"
+            aria-label="Open JSON search"
             style={{
                 borderColor: 'var(--jv-border)',
                 background: 'var(--jv-bg-secondary)',
             }}
             onClick={onOpenPalette}
-            title="Open search (⌘K)"
+            title={`Open search (${JSON_SEARCH_SHORTCUT})`}
         >
             <span style={{ color: 'var(--jv-text-muted)' }}><SearchIcon size={16} /></span>
             <span
-                className="flex-1 text-sm"
+                className="min-w-0 flex-1 truncate text-sm"
                 style={{
                     color: searchOptions.searchText ? 'var(--jv-text-primary)' : 'var(--jv-text-muted)',
                     fontFamily: 'var(--jv-font-sans)',
@@ -45,7 +48,7 @@ export default function SearchControls({
 
             {/* Active filters indicators */}
             {(searchOptions.isCaseSensitive || searchOptions.isRegexEnabled || searchOptions.isFuzzyEnabled || searchOptions.isKeysOnly || searchOptions.isFilterEnabled) && (
-                <div className="flex items-center gap-1">
+                <div className="hidden items-center gap-1 sm:flex">
                     {searchOptions.isCaseSensitive && (
                         <span className="px-1.5 py-0.5 rounded text-[10px] font-mono" style={{ background: 'rgba(96, 165, 250, 0.15)', color: 'var(--jv-accent)' }}>Aa</span>
                     )}
@@ -88,8 +91,8 @@ export default function SearchControls({
                     fontFamily: 'var(--jv-font-mono)',
                 }}
             >
-                ⌘K
+                {JSON_SEARCH_SHORTCUT}
             </kbd>
-        </div>
+        </button>
     );
 }

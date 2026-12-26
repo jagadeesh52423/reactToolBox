@@ -1,14 +1,10 @@
 'use client';
 
-import React, { useRef, useCallback } from 'react';
+import React, { useRef, useCallback, useMemo } from 'react';
 import PanelHeader from '@/components/common/PanelHeader';
+import type { MatchInfo } from '../utils/evaluateRegex';
 
-interface MatchInfo {
-    fullMatch: string;
-    index: number;
-    groups: Record<string, string> | null;
-    captures: string[];
-}
+const HIGHLIGHT_LIMIT = 1000;
 
 interface TestStringPanelProps {
     testString: string;
@@ -38,81 +34,50 @@ export default function TestStringPanel({
         }
     }, []);
 
-    /**
-     * Build highlighted HTML from the test string and match positions.
-     * Match regions get a yellow highlight; non-matching text is rendered
-     * with transparent color to maintain spacing alignment.
-     */
-    function buildHighlightedHtml(): string {
-        if (matches.length === 0 || !testString) {
-            // Render all text as invisible (just for spacing)
-            return escapeHtml(testString) + '\n';
-        }
+    const highlightSummary = matches.length > HIGHLIGHT_LIMIT
+        ? `Highlights limited to the first ${HIGHLIGHT_LIMIT.toLocaleString('en-US')} matches`
+        : `${matches.length} match${matches.length !== 1 ? 'es' : ''}`;
 
-        // Sort matches by index and deduplicate overlapping ranges
-        const sortedMatches = [...matches].sort((a, b) => a.index - b.index);
-        const segments: string[] = [];
-        let lastIndex = 0;
+    const highlights = useMemo(() => {
+        const segments: React.ReactNode[] = [];
+        let cursor = 0;
 
-        for (const match of sortedMatches) {
-            const matchEnd = match.index + match.fullMatch.length;
+        for (const match of matches.slice(0, HIGHLIGHT_LIMIT)) {
+            if (!match.fullMatch.length) continue;
 
-            // Skip overlapping matches
-            if (match.index < lastIndex) continue;
-
-            // Non-matching segment before this match
-            if (match.index > lastIndex) {
-                const nonMatchText = testString.slice(lastIndex, match.index);
-                segments.push(`<span style="color: transparent;">${escapeHtml(nonMatchText)}</span>`);
-            }
-
-            // Highlighted match
-            const matchText = testString.slice(match.index, matchEnd);
+            segments.push(testString.slice(cursor, match.index));
+            cursor = match.index + match.fullMatch.length;
             segments.push(
-                `<mark class="bg-yellow-200 dark:bg-yellow-700/50 text-transparent rounded-sm px-0">${escapeHtml(matchText)}</mark>`
+                <mark key={match.index} className="bg-yellow-200 dark:bg-yellow-700/50 text-transparent rounded-sm">
+                    {testString.slice(match.index, cursor)}
+                </mark>
             );
-
-            lastIndex = matchEnd;
         }
 
-        // Remaining non-matching text
-        if (lastIndex < testString.length) {
-            const remaining = testString.slice(lastIndex);
-            segments.push(`<span style="color: transparent;">${escapeHtml(remaining)}</span>`);
-        }
-
-        // Add trailing newline to prevent scrollbar mismatch
-        return segments.join('') + '\n';
-    }
-
-    function escapeHtml(text: string): string {
-        return text
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/\n/g, '\n');
-    }
+        segments.push(testString.slice(cursor), '\n');
+        return segments;
+    }, [matches, testString]);
 
     return (
-        <div className="bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden flex flex-col h-full">
+        <div className="tool-panel flex min-h-0 min-w-0 flex-col overflow-hidden">
             <PanelHeader title="Test String">
                 {matches.length > 0 && (
                     <span className="text-xs text-gray-500 dark:text-gray-400">
-                        {matches.length} match{matches.length !== 1 ? 'es' : ''}
+                        {highlightSummary}
                     </span>
                 )}
             </PanelHeader>
 
-            <div className="flex-1 relative overflow-hidden min-h-0">
+            <div className="relative h-56 overflow-hidden lg:h-auto lg:min-h-0 lg:flex-1">
                 {/* Highlight overlay (behind the textarea) */}
                 <div
                     ref={highlightRef}
-                    className="absolute inset-0 px-4 py-4 font-mono text-sm overflow-auto pointer-events-none whitespace-pre-wrap break-words"
+                    className="absolute inset-0 px-4 py-4 font-mono text-sm overflow-auto pointer-events-none whitespace-pre-wrap break-words text-transparent"
                     style={{ lineHeight: '24px' }}
                     aria-hidden="true"
-                    dangerouslySetInnerHTML={{ __html: buildHighlightedHtml() }}
-                />
+                >
+                    {highlights}
+                </div>
 
                 {/* Transparent textarea (on top for editing) */}
                 <textarea
@@ -121,7 +86,7 @@ export default function TestStringPanel({
                     onChange={(e) => onTestStringChange(e.target.value)}
                     onScroll={handleScroll}
                     placeholder="Enter test string to match against..."
-                    className="relative w-full h-full px-4 py-4 font-mono text-sm bg-transparent text-gray-900 dark:text-slate-100 resize-none outline-none overflow-auto whitespace-pre-wrap break-words"
+                    className="relative w-full h-full px-4 py-4 font-mono text-sm bg-transparent text-gray-900 dark:text-slate-100 resize-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 overflow-auto whitespace-pre-wrap break-words"
                     style={{ lineHeight: '24px', caretColor: 'auto' }}
                     spellCheck={false}
                     aria-label="Test string input"

@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { CronFieldCount } from '../utils/cronUtils';
+import { CronFieldCount, getYearPresets } from '../utils/cronUtils';
 
 interface CronPreset {
   label: string;
@@ -34,35 +34,20 @@ const PRESETS_6: CronPreset[] = [
   { label: 'Every 15 min', expression: '0 */15 * * * *' },
 ];
 
-const PRESETS_7: CronPreset[] = [
-  { label: 'Every min (2026)', expression: '0 * * * * * 2026' },
-  { label: 'Daily 9AM (2026)', expression: '0 0 9 * * * 2026' },
-  { label: 'Weekdays (2026)', expression: '0 0 9 * * 1-5 2026' },
-  { label: 'Monthly (2025-2027)', expression: '0 0 0 1 * * 2025-2027' },
-  { label: 'Jan 1 (2026)', expression: '0 0 0 1 1 * 2026' },
-  { label: 'Every 5s (2026)', expression: '*/5 * * * * * 2026' },
-];
-
-const PRESETS_MAP: Record<CronFieldCount, CronPreset[]> = {
-  5: PRESETS_5,
-  6: PRESETS_6,
-  7: PRESETS_7,
-};
-
 interface CronPresetsProps {
   onSelect: (expression: string) => void;
   currentExpression: string;
   fieldCount?: CronFieldCount;
+  /** Unknown until the browser has mounted, so server and client render alike. */
+  currentYear: number | null;
 }
 
-export default function CronPresets({ onSelect, currentExpression, fieldCount = 5 }: CronPresetsProps) {
-  const presets = PRESETS_MAP[fieldCount];
+export default function CronPresets({ onSelect, currentExpression, fieldCount = 5, currentYear }: CronPresetsProps) {
+  const presets = fieldCount === 5 ? PRESETS_5
+    : fieldCount === 6 ? PRESETS_6
+    : currentYear === null ? [] : getYearPresets(currentYear);
 
   return (
-    <div>
-      <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">
-        Common Presets
-      </label>
       <div className="grid grid-cols-2 gap-2">
         {presets.map((preset) => {
           const isActive = currentExpression.trim() === preset.expression;
@@ -72,6 +57,7 @@ export default function CronPresets({ onSelect, currentExpression, fieldCount = 
               type="button"
               title={`Set expression to: ${preset.expression}`}
               aria-label={`Preset: ${preset.label} (${preset.expression})`}
+              aria-pressed={isActive}
               onClick={() => onSelect(preset.expression)}
               className={`px-3 py-2 rounded-lg text-xs text-left transition-colors border ${
                 isActive
@@ -87,6 +73,5 @@ export default function CronPresets({ onSelect, currentExpression, fieldCount = 
           );
         })}
       </div>
-    </div>
   );
 }

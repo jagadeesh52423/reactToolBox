@@ -23,26 +23,30 @@ export default function InputPanel({
     mode,
     onInputChange,
 }: InputPanelProps) {
-    const title = mode === 'encode' ? 'Plain Text Input' : 'Base64 Input';
-    const placeholder = mode === 'encode'
+    const title = fileName ? 'File Input' : mode === 'encode' ? 'Plain Text Input' : 'Base64 Input';
+    const textPlaceholder = mode === 'encode'
         ? 'Enter text to encode to Base64...'
         : 'Enter Base64 string to decode...';
+    const placeholder = fileName && mode === 'encode' ? 'Type to replace the uploaded file with text...' : textPlaceholder;
 
     return (
-        <div className="bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden flex flex-col">
+        <div className="tool-panel flex min-h-0 min-w-0 flex-col overflow-hidden">
             <PanelHeader title={title}>
                 {fileName && (
-                    <span className="text-xs text-gray-400 dark:text-slate-500 truncate max-w-[150px]" title={`File: ${fileName}`}>
+                    <span className="min-w-0 max-w-[150px] truncate text-xs text-slate-600 dark:text-slate-300" title={`File: ${fileName}`}>
                         {fileName}
                     </span>
                 )}
-                <span className="text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-slate-700 text-gray-500 dark:text-slate-400">
-                    {input.length} chars
-                </span>
+                {!fileName && (
+                    <span className="whitespace-nowrap text-xs text-slate-600 dark:text-slate-300">
+                        {input.length} chars
+                    </span>
+                )}
             </PanelHeader>
-            <div className="flex-1 overflow-hidden min-h-0">
+            <div className="h-56 shrink-0 overflow-hidden lg:h-auto lg:min-h-0 lg:flex-1">
                 <CodeEditor
                     value={input}
+                    ariaLabel={title}
                     onChange={onInputChange}
                     placeholder={placeholder}
                 />

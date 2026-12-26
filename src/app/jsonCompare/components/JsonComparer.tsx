@@ -1,9 +1,13 @@
 'use client';
-import React, { useState, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useCallback, useLayoutEffect, useRef } from 'react';
 import DiffViewer from './DiffViewer';
 import StructuredDiffViewer from './StructuredDiffViewer';
 import JsonEditor from './JsonEditor';
-import CompareStatusBar, { CompareStats } from './CompareStatusBar';
+import { compareJson } from '../utils/compareJson';
+import { fixCommonJsonIssues } from '../utils/fixJson';
+import { parseExact, stringifyExact } from '@/lib/exactJson';
+import CompareStatusBar from './CompareStatusBar';
+import PanelHeader from '@/components/common/PanelHeader';
 import { useFileIO } from '@/hooks/useFileIO';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import {
@@ -16,21 +20,65 @@ import {
   DownloadIcon,
 } from '@/components/shared/Icons';
 
+const MIN_EDITOR_SHARE = 0.15;
+const MAX_EDITOR_SHARE = 0.85;
+const RESIZE_STEP = 0.05;
+
+function clampEditorShare(value: number) {
+  return Math.max(MIN_EDITOR_SHARE, Math.min(MAX_EDITOR_SHARE, value));
+}
+
 const DEFAULT_LEFT = { name: "John", age: 30, address: { city: "New York", zip: 10001 } };
 const DEFAULT_RIGHT = { name: "John", age: 31, address: { city: "Boston", zip: "02108" } };
+
+function JsonInputHeader({ title, onFormat, disabled }: { title: string; onFormat: () => void; disabled: boolean }) {
+  return (
+    <PanelHeader title={title}>
+      <button
+        onClick={onFormat}
+        disabled={disabled}
+        className="tool-secondary"
+        title="Fix common JSON issues and format"
+      >
+        <SparklesIcon size={16} />
+        <span>Format & Fix</span>
+      </button>
+    </PanelHeader>
+  );
+}
 
 const JsonComparer: React.FC = () => {
   const [leftJson, setLeftJson] = useLocalStorage<string>('reactToolBox_jsonCompare_left', JSON.stringify(DEFAULT_LEFT, null, 2));
   const [rightJson, setRightJson] = useLocalStorage<string>('reactToolBox_jsonCompare_right', JSON.stringify(DEFAULT_RIGHT, null, 2));
   const [error, setError] = useState<string>('');
-  const [showDiff, setShowDiff] = useState<boolean>(false);
+  const [comparison, setComparison] = useState<ReturnType<typeof compareJson> | null>(null);
+  const showDiff = comparison !== null;
+  const canCompare = Boolean(leftJson.trim() && rightJson.trim());
+  const hasInput = Boolean(leftJson || rightJson);
+  const stats = comparison?.stats ?? null;
   const [viewMode, setViewMode] = useState<'table' | 'structured'>('structured');
   const [fixedLeftJson, setFixedLeftJson] = useState<string>('');
   const [fixedRightJson, setFixedRightJson] = useState<string>('');
-  const [stats, setStats] = useState<CompareStats | null>(null);
   const [editorsPct, setEditorsPct] = useState<number>(0.4);
   const containerRef = useRef<HTMLElement>(null);
+  const resultRef = useRef<HTMLElement>(null);
+  const inputActionsRef = useRef<HTMLDivElement>(null);
+  const focusRequest = useRef<'inputs' | 'result' | null>(null);
+  const [resultsFocused, setResultsFocused] = useState(false);
   const { downloadFile } = useFileIO();
+
+  useLayoutEffect(() => {
+    const target = focusRequest.current === 'inputs' ? inputActionsRef.current
+      : focusRequest.current === 'result' && comparison ? resultRef.current
+      : null;
+
+    if (target) {
+      focusRequest.current = null;
+      target.focus({ preventScroll: true });
+      const desktopResult = target === resultRef.current && window.matchMedia('(min-width: 1024px)').matches;
+      target.scrollIntoView({ block: desktopResult ? 'nearest' : 'start' });
+    }
+  }, [comparison, resultsFocused]);
 
   const handleResizeStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -42,8 +90,7 @@ const JsonComparer: React.FC = () => {
 
     const onMove = (ev: MouseEvent) => {
       const deltaPct = (ev.clientY - startY) / containerHeight;
-      const next = Math.max(0.15, Math.min(0.85, startPct + deltaPct));
-      setEditorsPct(next);
+      setEditorsPct(clampEditorShare(startPct + deltaPct));
     };
     const onUp = () => {
       document.removeEventListener('mousemove', onMove);
@@ -77,338 +124,215 @@ const JsonComparer: React.FC = () => {
     downloadFile(report, 'json-compare-report.txt');
   }, [stats, fixedLeftJson, fixedRightJson, downloadFile]);
 
-  const validateJson = (json: string): { isValid: boolean; error?: string } => {
-    try {
-      JSON.parse(json);
-      return { isValid: true };
-    } catch (e) {
-      const error = e as Error;
-      return {
-        isValid: false,
-        error: `JSON Parse Error: ${error.message}`
-      };
-    }
-  };
-
-  const fixCommonJsonIssues = (json: string): string => {
-    const lines = json.split(/\r?\n/);
-    let result = '';
-    let inString = false;
-    let escapeNext = false;
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-
-      for (let j = 0; j < line.length; j++) {
-        const char = line[j];
-
-        if (escapeNext) {
-          result += char;
-          escapeNext = false;
-          continue;
-        }
-
-        if (char === '\\') {
-          result += char;
-          escapeNext = true;
-          continue;
-        }
-
-        if (char === '"') {
-          inString = !inString;
-          result += char;
-          continue;
-        }
-
-        result += char;
-      }
-
-      if (i < lines.length - 1) {
-        if (inString) {
-          result += '\\n';
-        } else {
-          result += ' ';
-        }
-      }
-    }
-
-    result = result.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, (match) => {
-      switch (match) {
-        case '\t': return '\\t';
-        case '\b': return '\\b';
-        case '\f': return '\\f';
-        default: return '\\u' + ('0000' + match.charCodeAt(0).toString(16)).slice(-4);
-      }
-    });
-
-    return result;
-  };
-
-  // Calculate comparison statistics
-  const calculateStats = useCallback((left: unknown, right: unknown): CompareStats => {
-    let additions = 0;
-    let deletions = 0;
-    let modifications = 0;
-    let unchanged = 0;
-
-    const compare = (l: unknown, r: unknown): void => {
-      if (l === r) {
-        unchanged++;
-        return;
-      }
-
-      if (typeof l !== typeof r) {
-        modifications++;
-        return;
-      }
-
-      if (typeof l !== 'object' || l === null || r === null) {
-        modifications++;
-        return;
-      }
-
-      const lObj = l as Record<string, unknown>;
-      const rObj = r as Record<string, unknown>;
-      const allKeys = new Set([...Object.keys(lObj), ...Object.keys(rObj)]);
-
-      for (const key of allKeys) {
-        if (!(key in rObj)) {
-          deletions++;
-        } else if (!(key in lObj)) {
-          additions++;
-        } else {
-          compare(lObj[key], rObj[key]);
-        }
-      }
-    };
-
-    compare(left, right);
-    return { additions, deletions, modifications, unchanged };
-  }, []);
-
   const handleCompare = () => {
-    let processedLeftJson = leftJson;
-    let processedRightJson = rightJson;
-
+    if (!canCompare) return;
+    let side = 'Left';
     try {
-      processedLeftJson = fixCommonJsonIssues(leftJson);
-      processedRightJson = fixCommonJsonIssues(rightJson);
-    } catch {
-      // If fixing fails, use original
+      const left = fixCommonJsonIssues(leftJson);
+      const leftValue = parseExact(left);
+      side = 'Right';
+      const right = fixCommonJsonIssues(rightJson);
+      const rightValue = parseExact(right);
+      const nextComparison = compareJson(leftValue, rightValue);
+      focusRequest.current = 'result';
+      setResultsFocused(true);
+      setComparison(nextComparison);
+      setFixedLeftJson(left);
+      setFixedRightJson(right);
+      setError('');
+    } catch (error) {
+      resetComparison();
+      const message = error instanceof Error ? error.message : String(error);
+      setError(error instanceof SyntaxError ? `${side} JSON: ${message}` : `Comparison failed: ${message}`);
     }
-
-    const leftValidation = validateJson(processedLeftJson);
-    if (!leftValidation.isValid) {
-      setError(`Left JSON: ${leftValidation.error}`);
-      return;
-    }
-
-    const rightValidation = validateJson(processedRightJson);
-    if (!rightValidation.isValid) {
-      setError(`Right JSON: ${rightValidation.error}`);
-      return;
-    }
-
-    // Calculate statistics
-    const leftParsed = JSON.parse(processedLeftJson);
-    const rightParsed = JSON.parse(processedRightJson);
-    const newStats = calculateStats(leftParsed, rightParsed);
-    setStats(newStats);
-
-    setFixedLeftJson(processedLeftJson);
-    setFixedRightJson(processedRightJson);
-    setError('');
-    setShowDiff(true);
   };
 
   const fixAndFormatJson = (side: 'left' | 'right') => {
     try {
       const json = side === 'left' ? leftJson : rightJson;
       const fixed = fixCommonJsonIssues(json);
-      const formatted = JSON.stringify(JSON.parse(fixed), null, 2);
-      if (side === 'left') {
-        setLeftJson(formatted);
-      } else {
-        setRightJson(formatted);
-      }
-      setError('');
+      const formatted = stringifyExact(parseExact(fixed), 2);
+      updateInput(side, formatted);
     } catch (e) {
       const error = e as Error;
       setError(`Cannot fix and format ${side} JSON: ${error.message}. Try fixing the JSON manually.`);
     }
   };
 
-  const swapJsonContents = () => {
-    const tempLeft = leftJson;
-    setLeftJson(rightJson);
-    setRightJson(tempLeft);
+  const resetComparison = () => {
     setError('');
-    setShowDiff(false);
-    setStats(null);
+    focusRequest.current = null;
+    setResultsFocused(false);
+    setComparison(null);
+    setFixedLeftJson('');
+    setFixedRightJson('');
   };
 
-  // Panel header component
-  const PanelHeader = ({ title, onFormat }: { title: string; onFormat: () => void }) => (
-    <div className="flex items-center justify-between px-4 py-3 bg-gray-50/50 dark:bg-slate-800/50 border-b border-gray-200/50 dark:border-slate-700/50">
-      <div className="flex items-center gap-2">
-        <div className="w-3 h-3 rounded-full bg-red-500/80" />
-        <div className="w-3 h-3 rounded-full bg-yellow-500/80" />
-        <div className="w-3 h-3 rounded-full bg-green-500/80" />
-        <span className="ml-3 text-sm font-medium text-gray-600 dark:text-slate-300">
-          {title}
-        </span>
-      </div>
-      <button
-        onClick={onFormat}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-indigo-700 dark:text-indigo-300 bg-indigo-100/50 dark:bg-indigo-600/20 hover:bg-indigo-200/50 dark:hover:bg-indigo-600/30 border border-indigo-200/50 dark:border-indigo-500/30 transition-all duration-200 text-sm font-medium"
-        title="Fix common JSON issues and format"
-      >
-        <SparklesIcon size={16} />
-        <span>Format & Fix</span>
-      </button>
-    </div>
-  );
+  const updateInput = (side: 'left' | 'right', value: string) => {
+    if (side === 'left') setLeftJson(value);
+    else setRightJson(value);
+    resetComparison();
+  };
+
+  const clearAll = () => {
+    setLeftJson('');
+    setRightJson('');
+    resetComparison();
+  };
+
+  const swapJsonContents = () => {
+    setLeftJson(rightJson);
+    setRightJson(leftJson);
+    resetComparison();
+  };
+
+  const handleCompareShortcut = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (!canCompare || event.defaultPrevented || event.nativeEvent.isComposing
+      || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey
+      || (event.target instanceof Element && event.target.closest('dialog, [role="dialog"], .find-widget'))) return;
+
+    // Monaco binds the same chord to Insert Line Below.
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) handleCompare();
+  };
+
+  const resizeWithKeyboard = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const delta = event.key === 'ArrowUp' ? -RESIZE_STEP : RESIZE_STEP;
+    setEditorsPct((current) => clampEditorShare(current + delta));
+  };
 
   return (
-    <div className="h-full min-h-[var(--tool-content-height)] flex flex-col bg-gradient-to-br from-gray-50 via-gray-100 to-gray-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-      {/* Main Content */}
-      <main ref={containerRef} className="flex-1 min-h-0 p-6 overflow-hidden flex flex-col">
-        {/* Error Banner */}
-        {error && (
-          <div className="mb-4 px-4 py-3 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-500/30 flex items-center gap-3">
-            <AlertCircleIcon size={20} className="text-red-500 dark:text-red-400 flex-shrink-0" />
-            <span className="text-red-700 dark:text-red-300 text-sm">{error}</span>
-          </div>
-        )}
+    <section
+      aria-label="JSON comparison workspace"
+      ref={containerRef}
+      onKeyDownCapture={handleCompareShortcut}
+      className="tool-page flex min-w-0 flex-col gap-4 p-3 sm:p-4 lg:h-[var(--tool-content-height)] lg:overflow-y-auto"
+    >
+      <div
+        ref={inputActionsRef}
+        hidden={resultsFocused}
+        tabIndex={-1}
+        className={resultsFocused ? 'hidden' : 'tool-toolbar tool-panel shrink-0 scroll-mt-[calc(var(--tool-header-height)+0.75rem)]'}
+        role="group"
+        aria-label="Comparison actions"
+      >
+        <button type="button" onClick={handleCompare} disabled={!canCompare} className="tool-primary" aria-keyshortcuts="Control+Enter Meta+Enter">
+          <GitCompareIcon size={16} />
+          Compare JSON
+        </button>
+        <button type="button" onClick={swapJsonContents} disabled={!hasInput} className="tool-secondary">
+          <ArrowsRightLeftIcon size={16} />
+          Swap
+        </button>
+        <button type="button" onClick={clearAll} disabled={!hasInput} className="tool-secondary">
+          Clear
+        </button>
+        <kbd className="text-xs text-slate-600 dark:text-slate-400">Ctrl/⌘ + Enter</kbd>
+      </div>
 
-        {/* JSON Editors */}
-        <div
-          className={`flex flex-col lg:flex-row gap-4 mb-4 relative min-h-[180px] ${showDiff ? 'flex-shrink-0' : 'flex-1 min-h-0'}`}
-          style={showDiff ? { flexBasis: `${editorsPct * 100}%` } : undefined}
-        >
-          {/* Left JSON Panel */}
-          <div className="flex-1 min-h-0 flex flex-col bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden">
-            <PanelHeader title="Left JSON" onFormat={() => fixAndFormatJson('left')} />
-            <div className="flex-1 p-4">
-              <JsonEditor
-                value={leftJson}
-                onChange={setLeftJson}
-                className="w-full"
-              />
-            </div>
-          </div>
+      {!resultsFocused && error && (
+        <div role="alert" className="flex shrink-0 items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
+          <AlertCircleIcon size={18} className="shrink-0" />
+          <span className="min-w-0 break-words">{error}</span>
+        </div>
+      )}
 
-          {/* Swap Button */}
-          <div className="flex justify-center items-center lg:absolute lg:left-1/2 lg:top-1/2 lg:transform lg:-translate-x-1/2 lg:-translate-y-1/2 lg:z-10">
-            <button
-              onClick={swapJsonContents}
-              className="flex items-center justify-center w-12 h-12 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white shadow-lg shadow-indigo-500/30 dark:shadow-indigo-500/20 transition-all duration-200 hover:scale-105"
-              title="Swap left and right JSON contents"
+      <div
+        id="json-compare-editors"
+        hidden={resultsFocused}
+        className={resultsFocused ? 'hidden' : `grid grid-cols-1 gap-4 lg:min-h-52 lg:grid-cols-2 ${showDiff ? 'lg:shrink-0 lg:basis-[var(--compare-editors-basis)]' : 'lg:flex-1'}`}
+        style={showDiff ? { '--compare-editors-basis': `${editorsPct * 100}%` } as React.CSSProperties : undefined}
+      >
+        <div className="tool-panel flex h-56 min-w-0 flex-col overflow-hidden lg:h-auto lg:min-h-0">
+          <JsonInputHeader title="Left JSON" onFormat={() => fixAndFormatJson('left')} disabled={!leftJson.trim()} />
+          <JsonEditor label="Left JSON" value={leftJson} onChange={(value) => updateInput('left', value)} className="flex-1" />
+        </div>
+        <div className="tool-panel flex h-56 min-w-0 flex-col overflow-hidden lg:h-auto lg:min-h-0">
+          <JsonInputHeader title="Right JSON" onFormat={() => fixAndFormatJson('right')} disabled={!rightJson.trim()} />
+          <JsonEditor label="Right JSON" value={rightJson} onChange={(value) => updateInput('right', value)} className="flex-1" />
+        </div>
+      </div>
+
+      {comparison && (
+        <>
+          {!resultsFocused && (
+            <div
+              role="separator"
+              aria-label="Editor height"
+              aria-orientation="horizontal"
+              aria-controls="json-compare-editors"
+              aria-valuenow={Math.round(editorsPct * 100)}
+              aria-valuemin={MIN_EDITOR_SHARE * 100}
+              aria-valuemax={MAX_EDITOR_SHARE * 100}
+              tabIndex={0}
+              onMouseDown={handleResizeStart}
+              onKeyDown={resizeWithKeyboard}
+              className="group hidden h-2 shrink-0 cursor-row-resize items-center justify-center rounded-full bg-slate-200 hover:bg-blue-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 dark:bg-slate-700 dark:hover:bg-blue-500 lg:flex"
+              title="Resize editors with the mouse or arrow keys"
             >
-              <ArrowsRightLeftIcon size={20} />
-            </button>
-          </div>
-
-          {/* Right JSON Panel */}
-          <div className="flex-1 min-h-0 flex flex-col bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden">
-            <PanelHeader title="Right JSON" onFormat={() => fixAndFormatJson('right')} />
-            <div className="flex-1 p-4">
-              <JsonEditor
-                value={rightJson}
-                onChange={setRightJson}
-                className="w-full"
-              />
+              <div className="h-0.5 w-10 rounded-full bg-slate-400 group-hover:bg-white" />
             </div>
-          </div>
-        </div>
-
-        {/* Resize Handle (only when diff is visible) */}
-        {showDiff && (
-          <div
-            onMouseDown={handleResizeStart}
-            className="group h-1.5 mb-3 rounded-full bg-gray-200 dark:bg-slate-700 hover:bg-indigo-400 dark:hover:bg-indigo-500 cursor-row-resize transition-colors flex-shrink-0 flex items-center justify-center"
-            title="Drag to resize editors"
+          )}
+          <section
+            ref={resultRef}
+            tabIndex={-1}
+            className="tool-panel flex min-h-96 min-w-0 flex-1 scroll-mt-[calc(var(--tool-header-height)+0.75rem)] flex-col overflow-hidden lg:min-h-80 lg:scroll-mt-0"
+            aria-label="JSON comparison result"
           >
-            <div className="w-10 h-0.5 rounded-full bg-gray-400 dark:bg-slate-500 group-hover:bg-white" />
-          </div>
-        )}
-
-        {/* Compare Button */}
-        <div className={`flex justify-center flex-shrink-0 ${showDiff ? 'mb-3' : 'mb-6'}`}>
-          <button
-            onClick={handleCompare}
-            className="flex items-center justify-center gap-2 px-8 py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 shadow-lg shadow-indigo-500/30 dark:shadow-indigo-500/20 transition-all duration-200 hover:scale-[1.02]"
-          >
-            <GitCompareIcon size={20} />
-            <span>Compare JSON</span>
-          </button>
-        </div>
-
-        {/* Diff Results */}
-        {showDiff && (
-          <div className="flex-1 min-h-0 flex flex-col bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden">
-            {/* Diff Panel Header */}
-            <div className="flex items-center justify-between px-4 py-3 bg-gray-50/50 dark:bg-slate-800/50 border-b border-gray-200/50 dark:border-slate-700/50">
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-full bg-red-500/80" />
-                <div className="w-3 h-3 rounded-full bg-yellow-500/80" />
-                <div className="w-3 h-3 rounded-full bg-green-500/80" />
-                <span className="ml-3 text-sm font-medium text-gray-600 dark:text-slate-300">
-                  Differences
-                </span>
-              </div>
-
-              {/* Actions */}
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={handleDownloadDiff}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-700/50 transition-colors"
-                  title="Download diff report"
-                >
-                  <DownloadIcon size={16} />
-                </button>
-              <div className="flex items-center bg-gray-100/50 dark:bg-slate-700/30 rounded-lg p-1">
-                <button
-                  onClick={() => setViewMode('table')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-all duration-200 ${
-                    viewMode === 'table'
-                      ? 'bg-white dark:bg-slate-600 text-indigo-600 dark:text-indigo-400 shadow-sm'
-                      : 'text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white'
-                  }`}
-                >
-                  <TableIcon size={16} />
-                  <span>Table</span>
-                </button>
-                <button
-                  onClick={() => setViewMode('structured')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-all duration-200 ${
-                    viewMode === 'structured'
-                      ? 'bg-white dark:bg-slate-600 text-indigo-600 dark:text-indigo-400 shadow-sm'
-                      : 'text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white'
-                  }`}
-                >
-                  <TreeIcon size={16} />
-                  <span>Tree</span>
-                </button>
-              </div>
-              </div>
-            </div>
-
-            {/* Diff Content */}
-            <div className="p-4 flex-1 overflow-auto">
+            <PanelHeader title="Comparison result">
+              <button type="button" className="tool-secondary" onClick={() => {
+                if (resultsFocused) {
+                  focusRequest.current = 'inputs';
+                  setResultsFocused(false);
+                } else {
+                  inputActionsRef.current?.focus({ preventScroll: true });
+                  inputActionsRef.current?.scrollIntoView({ block: 'start' });
+                }
+              }}>Back to inputs</button>
+              {!resultsFocused && (
+                <button type="button" className="tool-secondary" onClick={() => {
+                  focusRequest.current = 'result';
+                  setResultsFocused(true);
+                }}>Focus results</button>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                aria-pressed={viewMode === 'table'}
+                className={viewMode === 'table' ? 'tool-primary' : 'tool-secondary'}
+              >
+                <TableIcon size={16} />
+                Table
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('structured')}
+                aria-pressed={viewMode === 'structured'}
+                className={viewMode === 'structured' ? 'tool-primary' : 'tool-secondary'}
+              >
+                <TreeIcon size={16} />
+                Tree
+              </button>
+              <button type="button" onClick={handleDownloadDiff} className="tool-secondary" title="Download diff report">
+                <DownloadIcon size={16} />
+                Export
+              </button>
+            </PanelHeader>
+            <CompareStatusBar stats={comparison.stats} identical={!comparison.tree.hasChanges} />
+            <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3 sm:p-4">
               {viewMode === 'table' ? (
-                <DiffViewer left={fixedLeftJson} right={fixedRightJson} />
+                <DiffViewer differences={comparison.differences} />
               ) : (
-                <StructuredDiffViewer left={fixedLeftJson} right={fixedRightJson} />
+                <StructuredDiffViewer diffTree={comparison.tree} />
               )}
             </div>
-          </div>
-        )}
-      </main>
-
-      {/* Status Bar */}
-      <CompareStatusBar stats={stats} hasCompared={showDiff} />
-    </div>
+          </section>
+        </>
+      )}
+    </section>
   );
 };
 

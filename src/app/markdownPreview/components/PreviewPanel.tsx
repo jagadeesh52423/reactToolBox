@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import CopyButton from '@/components/common/CopyButton';
 import PanelHeader from '@/components/common/PanelHeader';
 
 interface PreviewPanelProps {
@@ -23,36 +24,40 @@ export default function PreviewPanel({
     onExportHtml,
 }: PreviewPanelProps) {
     return (
-        <div className="bg-gradient-to-br from-white to-gray-50 dark:from-slate-900 dark:to-slate-800 rounded-xl border border-gray-200/50 dark:border-slate-700/50 shadow-xl overflow-hidden flex flex-col h-full">
+        <div className="tool-panel flex min-h-0 min-w-0 flex-col overflow-hidden">
             <PanelHeader title="Preview">
                 {!isEditorVisible && (
                     <button
+                        type="button"
                         onClick={onToggleEditorVisibility}
                         title="Show editor"
                         aria-label="Show editor"
-                        className="px-3 py-1.5 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded text-sm hover:bg-blue-200 dark:hover:bg-blue-900/50 transition-colors"
+                        className="tool-secondary"
                     >
                         Show Editor
                     </button>
                 )}
+                <CopyButton text={renderedHtml} label="Copy HTML" />
                 <button
+                    type="button"
+                    disabled={!renderedHtml}
                     onClick={onExportHtml}
                     title="Export as HTML file"
-                    aria-label="Export as HTML file"
-                    className="px-3 py-1.5 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded text-sm hover:bg-blue-200 dark:hover:bg-blue-900/50 transition-colors"
+                    aria-label="Export HTML"
+                    className="tool-primary"
                 >
                     Export HTML
                 </button>
             </PanelHeader>
 
-            <div className="flex-1 overflow-auto min-h-0">
+            <div className="min-h-56 flex-1 overflow-auto lg:min-h-0">
                 {renderedHtml ? (
                     <div
-                        className="prose dark:prose-invert max-w-none p-6 overflow-auto"
+                        className="prose dark:prose-invert max-w-none overflow-auto break-words p-4 sm:p-5"
                         dangerouslySetInnerHTML={{ __html: renderedHtml }}
                     />
                 ) : (
-                    <div className="flex items-center justify-center h-full text-gray-400 dark:text-slate-500 text-sm">
+                    <div className="flex items-center justify-center min-h-56 p-4 text-center text-sm text-slate-500 dark:text-slate-400">
                         Start typing markdown to see a live preview
                     </div>
                 )}

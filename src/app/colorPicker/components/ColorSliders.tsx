@@ -19,8 +19,9 @@ export const ColorSliders: React.FC<ColorSlidersProps> = ({ rgb, onRgbChange }) 
       <h3 className="text-lg font-medium dark:text-gray-200">Adjust Color</h3>
 
       <div>
-        <label className="text-sm font-medium dark:text-gray-300">Red: {rgb.r}</label>
+        <label htmlFor="slider-r" className="text-sm font-medium dark:text-gray-300">Red<span aria-hidden="true">: {rgb.r}</span></label>
         <input
+          id="slider-r"
           type="range"
           min="0"
           max="255"
@@ -34,8 +35,9 @@ export const ColorSliders: React.FC<ColorSlidersProps> = ({ rgb, onRgbChange }) 
       </div>
 
       <div>
-        <label className="text-sm font-medium dark:text-gray-300">Green: {rgb.g}</label>
+        <label htmlFor="slider-g" className="text-sm font-medium dark:text-gray-300">Green<span aria-hidden="true">: {rgb.g}</span></label>
         <input
+          id="slider-g"
           type="range"
           min="0"
           max="255"
@@ -49,8 +51,9 @@ export const ColorSliders: React.FC<ColorSlidersProps> = ({ rgb, onRgbChange }) 
       </div>
 
       <div>
-        <label className="text-sm font-medium dark:text-gray-300">Blue: {rgb.b}</label>
+        <label htmlFor="slider-b" className="text-sm font-medium dark:text-gray-300">Blue<span aria-hidden="true">: {rgb.b}</span></label>
         <input
+          id="slider-b"
           type="range"
           min="0"
           max="255"

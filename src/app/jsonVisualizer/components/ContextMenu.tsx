@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { ClipboardIcon } from '@/components/shared/Icons';
 
 export interface ContextMenuItem {
@@ -38,8 +38,8 @@ export default function ContextMenu({ x, y, items, onSelect, onClose, onAddChild
             }
         };
 
-        const handleScroll = () => {
-            onClose();
+        const handleScroll = (event: Event) => {
+            if (event.target !== menuRef.current) onClose();
         };
 
         document.addEventListener('mousedown', handleClickOutside);
@@ -53,24 +53,14 @@ export default function ContextMenu({ x, y, items, onSelect, onClose, onAddChild
         };
     }, [onClose]);
 
-    // Adjust position if menu would go off-screen
-    useEffect(() => {
-        if (menuRef.current) {
-            const rect = menuRef.current.getBoundingClientRect();
-            const viewportWidth = window.innerWidth;
-            const viewportHeight = window.innerHeight;
-
-            if (rect.right > viewportWidth) {
-                menuRef.current.style.left = `${x - rect.width}px`;
-            }
-            if (rect.bottom > viewportHeight) {
-                menuRef.current.style.top = `${y - rect.height}px`;
-            }
-        }
+    useLayoutEffect(() => {
+        const menu = menuRef.current;
+        if (!menu) return;
+        menu.style.left = `${Math.min(x, window.innerWidth - menu.offsetWidth)}px`;
+        menu.style.top = `${Math.min(y, window.innerHeight - menu.offsetHeight)}px`;
     }, [x, y]);
 
     const handleItemClick = (item: ContextMenuItem) => {
-        navigator.clipboard.writeText(item.value);
         onSelect(item);
         onClose();
     };
@@ -78,7 +68,7 @@ export default function ContextMenu({ x, y, items, onSelect, onClose, onAddChild
     return (
         <div
             ref={menuRef}
-            className="fixed z-50 min-w-[180px] py-1 rounded-lg shadow-lg border overflow-hidden jv-animate-scale-in"
+            className="fixed z-50 max-h-dvh w-64 max-w-full overflow-auto overscroll-contain rounded-lg border py-1 shadow-lg jv-animate-scale-in"
             style={{ left: x, top: y, background: 'var(--jv-bg-panel)', borderColor: 'var(--jv-border)' }}
         >
             <div
