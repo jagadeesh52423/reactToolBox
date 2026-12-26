@@ -3,7 +3,7 @@ import { ExactNumber, toExact } from '../../../lib/exactJson';
 import { createStructuredData, getStructuredValue, type ParsedData } from './parsedData';
 
 // Missing from @types/js-yaml.
-const { int, float } = (yaml as unknown as { types: Record<'int' | 'float', yaml.Type & { options: yaml.TypeConstructorOptions }> }).types;
+const { int, float, timestamp } = (yaml as unknown as { types: Record<'int' | 'float' | 'timestamp', yaml.Type & { options: yaml.TypeConstructorOptions }> }).types;
 
 /** A YAML number as JSON writes it, such as 0x1f, +7, 007 or .5; null for anything else. */
 function jsonNumber(text: string): string | null {
@@ -21,9 +21,11 @@ const exactNumber = (text: string) => {
   return source === null ? null : toExact(source);
 };
 
-// js-yaml's own number types, except that a number they would change becomes an ExactNumber.
+// js-yaml's own types, except that a number they would change becomes an ExactNumber,
+// and a date a String object, which YAML output leaves unquoted, unlike a string.
 const SCHEMA = yaml.DEFAULT_SCHEMA.extend({
   implicit: [
+    new yaml.Type('tag:yaml.org,2002:timestamp', { ...timestamp.options, construct: (text) => new String(text), instanceOf: String, represent: String }),
     new yaml.Type('tag:yaml.org,2002:int', { ...int.options, construct: (text) => exactNumber(text) ?? int.construct(text) }),
     new yaml.Type('tag:yaml.org,2002:float', {
       ...float.options,

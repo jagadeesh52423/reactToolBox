@@ -97,6 +97,8 @@ export default function InputPanel({
               <option value="auto">Auto-detect</option>
               <option value="seconds">Seconds</option>
               <option value="milliseconds">Milliseconds</option>
+              <option value="microseconds">Microseconds</option>
+              <option value="nanoseconds">Nanoseconds</option>
             </select>
           </div>
           <button type="button" className="tool-primary" onClick={onUseCurrentTime}>Use Now</button>

@@ -28,7 +28,7 @@ import { ColorPalettes } from './ColorPalettes';
 import { ColorWheelPicker } from './ColorWheelPicker';
 import { ColorHarmonyDisplay } from './ColorHarmonyDisplay';
 import ColorHistory from './ColorHistory';
-import { Notification } from './Notification';
+import ToastNotification from '@/components/common/ToastNotification';
 import { PickerTab } from '../models/ColorModels';
 
 const PICKER_TABS = [
@@ -62,7 +62,8 @@ const ColorPickerToolRefactored: React.FC = () => {
     setActivePickerTab,
     selectedPalette,
     setSelectedPalette,
-    notification,
+    toast,
+    clearToast,
     colorService,
   } = useColorPicker('#3498db');
 
@@ -74,7 +75,7 @@ const ColorPickerToolRefactored: React.FC = () => {
 
   return (
     <section className="tool-page min-h-[var(--tool-content-height)] p-3 sm:p-4">
-      <Notification notification={notification} />
+      <ToastNotification toast={toast} onClose={clearToast} />
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-4">
           <ColorPreview

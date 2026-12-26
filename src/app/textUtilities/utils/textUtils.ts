@@ -7,18 +7,18 @@ export function toLowerCase(text: string): string {
   return text.toLowerCase();
 }
 
-// Splits on whitespace, _ , - and case changes (helloWorld, XMLHttp); other punctuation stays in the word.
-function splitWords(text: string, extraSeparators = ''): string[] {
+// Splits on whitespace, _ - . / and case changes (helloWorld, XMLHttp); other punctuation stays in the word.
+function splitWords(text: string): string[] {
   return text
     .replace(/([\p{Ll}\p{N}]\p{M}*)(?=\p{Lu})/gu, '$1 ')
     .replace(/(\p{Lu}\p{M}*)(?=\p{Lu}\p{M}*\p{Ll})/gu, '$1 ')
-    .split(new RegExp(`[\\s_${extraSeparators}-]+`, 'u'))
+    .split(/[\s_./-]+/u)
     .filter(Boolean);
 }
 
 // Each line is converted on its own, so a list of names stays a list.
-function convertLines(text: string, convert: (words: string[]) => string, extraSeparators?: string): string {
-  return text.replace(/[^\r\n]+/g, (line) => convert(splitWords(line, extraSeparators)));
+function convertLines(text: string, convert: (words: string[]) => string): string {
+  return text.replace(/[^\r\n]+/g, (line) => convert(splitWords(line)));
 }
 
 function capitalize(word: string): string {
@@ -55,15 +55,15 @@ export function toSentenceCase(text: string): string {
 }
 
 export function toConstantCase(text: string): string {
-  return convertLines(text, (words) => words.join('_'), './').toUpperCase();
+  return convertLines(text, (words) => words.join('_')).toUpperCase();
 }
 
 export function toDotCase(text: string): string {
-  return convertLines(text, (words) => words.join('.'), './').toLowerCase();
+  return convertLines(text, (words) => words.join('.')).toLowerCase();
 }
 
 export function toPathCase(text: string): string {
-  return convertLines(text, (words) => words.join('/'), './').toLowerCase();
+  return convertLines(text, (words) => words.join('/')).toLowerCase();
 }
 
 export function toAlternatingCase(text: string): string {
@@ -90,6 +90,27 @@ export function removeExtraSpaces(text: string): string {
     .replace(/[^\S\n]+/g, ' ')
     .replace(/ ?\n ?/g, '\n')
     .trim();
+}
+
+// Keeps the text's line ending, and whether it ends with one.
+function editLines(text: string, edit: (lines: string[]) => string[]): string {
+  const lineEnd = text.match(/\r?\n/)?.[0] ?? '\n';
+  const endsWithBreak = /\n$/.test(text);
+  const lines = edit(text.replace(/\r?\n$/, '').split(/\r?\n/));
+  return lines.join(lineEnd) + (endsWithBreak && lines.length ? lineEnd : '');
+}
+
+export function sortLines(text: string): string {
+  const { compare } = new Intl.Collator(undefined, { numeric: true });
+  return editLines(text, (lines) => lines.sort(compare));
+}
+
+export function removeDuplicateLines(text: string): string {
+  return editLines(text, (lines) => [...new Set(lines)]);
+}
+
+export function removeEmptyLines(text: string): string {
+  return editLines(text, (lines) => lines.filter((line) => line.trim()));
 }
 
 // Encoding functions

@@ -1,15 +1,15 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import PanelHeader from '@/components/common/PanelHeader';
 import { stringifyExact } from '@/lib/exactJson';
-import { decodeJwt } from './utils/jwt';
+import { decodeJwt, describeTimeClaims } from './utils/jwt';
 
 function inspect(token: string) {
   if (!token.trim()) return null;
   try {
     const { header, payload } = decodeJwt(token);
-    return { header: stringifyExact(header, 2), payload: stringifyExact(payload, 2) };
+    return { header: stringifyExact(header, 2), payload: stringifyExact(payload, 2), times: describeTimeClaims(payload) };
   } catch (error) {
     return { error: error instanceof Error ? error.message : 'Unable to decode this token.' };
   }
@@ -18,7 +18,16 @@ function inspect(token: string) {
 export default function JwtDecoder() {
   const input = useRef<HTMLTextAreaElement>(null);
   const [token, setToken] = useState('');
+  const [, setTick] = useState(0);
   const result = inspect(token);
+  const showsTimes = Boolean(result?.times?.length);
+
+  // Keeps "expires 5 minutes from now" true while the page stays open.
+  useEffect(() => {
+    if (!showsTimes) return;
+    const id = setInterval(() => setTick(tick => tick + 1), 1000);
+    return () => clearInterval(id);
+  }, [showsTimes]);
 
   return (
     <section className="tool-page min-h-[var(--tool-content-height)] p-3 sm:p-4">
@@ -50,6 +59,16 @@ export default function JwtDecoder() {
               <pre className="max-h-[60vh] min-h-32 overflow-auto whitespace-pre-wrap break-all p-4 text-sm">
                 {result?.[part] ?? '—'}
               </pre>
+              {part === 'payload' && showsTimes && (
+                <dl className="space-y-1 border-t border-slate-200 p-4 text-sm dark:border-slate-700">
+                  {result?.times?.map(({ claim, text }) => (
+                    <div key={claim} className="flex gap-2">
+                      <dt className="font-mono">{claim}</dt>
+                      <dd className="min-w-0 break-words">{text}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
             </section>
           ))}
         </div>

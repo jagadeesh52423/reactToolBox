@@ -8,6 +8,7 @@ import {
   SparklesIcon,
 } from '@/components/shared/Icons';
 import { parseTokenFile, serializeTokenFile, type TokenFormat } from '../utils/tokenFile';
+import { looksLikeRegex, replaceAll } from '../utils/replace';
 
 // File System Access API types
 interface FilePickerAcceptType {
@@ -24,7 +25,6 @@ interface ReplacementPair {
   id: string;
   search: string;
   replace: string;
-  isRegex: boolean;
   enabled: boolean;
 }
 
@@ -40,7 +40,7 @@ address=>123 Main Street
 days=>3-5`;
 
 const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => {
-  const [result, setResult] = useState<{ source: string; text: string; count: number } | null>(null);
+  const [result, setResult] = useState<{ source: string; text: string; count: number; unmatched: string[] } | null>(null);
   const currentResult = result?.source === inputText ? result : null;
   const outputText = currentResult?.text ?? '';
   const matchCount = currentResult?.count ?? 0;
@@ -52,6 +52,7 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
   const [replacementPairs, setReplacementPairs] = useState<ReplacementPair[]>([]);
   const [tokenFileContent, setTokenFileContent] = useState(DEFAULT_TOKENS);
   const [caseSensitive, setCaseSensitive] = useState(true);
+  const [useRegex, setUseRegex] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sourceFileName, setSourceFileName] = useState<string | null>(null);
   const [tokenFileName, setTokenFileName] = useState<string | null>(null);
@@ -67,7 +68,7 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
 
     try {
       parseTokenFile(content, format).forEach((token, index) => {
-        pairs.push({ id: `pair-${index}`, ...token, isRegex: false, enabled: true });
+        pairs.push({ id: `pair-${index}`, ...token, enabled: true });
       });
     } catch (err) {
       setError(`Failed to parse tokens: ${err instanceof Error ? err.message : 'Unknown error'}`);
@@ -140,39 +141,24 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
     }
   }, [parseTokens, tokenFormat]);
 
-  // Perform replacement (always regex mode)
+  // Perform replacement
   const performReplacement = useCallback(() => {
-    let replacedText = inputText;
-    let totalMatches = 0;
     setResult(null);
     setError(null);
 
     const enabledPairs = replacementPairs.filter(pair => pair.enabled && pair.search);
 
     try {
-      for (const pair of enabledPairs) {
-        const flags = caseSensitive ? 'g' : 'gi';
-        let searchPattern: RegExp;
-
-        try {
-          searchPattern = new RegExp(pair.search, flags);
-        } catch (regexError) {
-          setError(`Invalid regex pattern "${pair.search}": ${regexError instanceof Error ? regexError.message : 'Unknown error'}`);
-          return;
-        }
-
-        const matches = replacedText.match(searchPattern);
-        if (matches) {
-          totalMatches += matches.length;
-        }
-        replacedText = replacedText.replace(searchPattern, pair.replace);
+      const replaced = replaceAll(inputText, enabledPairs, { caseSensitive, useRegex });
+      if ('error' in replaced) {
+        setError(replaced.error);
+        return;
       }
-
-      setResult({ source: inputText, text: replacedText, count: totalMatches });
+      setResult({ source: inputText, ...replaced });
     } catch (err) {
       setError(`Replacement failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
-  }, [inputText, replacementPairs, caseSensitive]);
+  }, [inputText, replacementPairs, caseSensitive, useRegex]);
 
   // Add manual replacement pair
   const addReplacementPair = useCallback(() => {
@@ -183,7 +169,6 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
         id: `pair-${Date.now()}`,
         search: '',
         replace: '',
-        isRegex: false,
         enabled: true,
       },
     ]);
@@ -310,6 +295,8 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
     matchCount,
   }), [inputText, outputText, replacementPairs, matchCount]);
 
+  const missedPatterns = useRegex ? [] : (currentResult?.unmatched ?? []).filter(looksLikeRegex);
+
   return (
     <div className="min-w-0 space-y-4">
       {/* Error Display */}
@@ -333,6 +320,19 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
           />
           <span>Case Sensitive</span>
         </label>
+        <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-slate-300">
+          <input
+            type="checkbox"
+            checked={useRegex}
+            onChange={(e) => {
+              setUseRegex(e.target.checked);
+              setResult(null);
+              setError(null);
+            }}
+            className="w-4 h-4 rounded border-gray-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
+          />
+          <span>Regular expression</span>
+        </label>
         <div className="flex items-center gap-2">
           <span className="text-sm text-gray-600 dark:text-slate-300">Token Format:</span>
           <select
@@ -347,7 +347,9 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
           </select>
         </div>
         <div className="text-xs text-gray-500 dark:text-slate-400 bg-gray-100 dark:bg-slate-800 px-2 py-1 rounded">
-          Searches use regular expressions. Use $1 or $2 to insert captured groups.
+          {useRegex
+            ? 'Searches are regular expressions. Use $1 or $2 to insert captured groups.'
+            : 'Searches and replacements are plain text, used exactly as typed.'}
         </div>
       </div>
 
@@ -476,7 +478,7 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
                         value={pair.search}
                         onChange={(e) => updateReplacementPair(pair.id, 'search', e.target.value)}
                         placeholder="Search"
-                        aria-label="Search pattern"
+                        aria-label="Search text"
                         className="tool-field min-w-0 flex-1 font-mono"
                       />
                       <ArrowRightIcon size={14} className="text-gray-400 dark:text-slate-500 flex-shrink-0" />
@@ -533,6 +535,11 @@ const TextReplacer: React.FC<ReplacerProps> = ({ inputText, onInputChange }) => 
                 </>
               )}
             </PanelHeader>
+            {missedPatterns.length > 0 && (
+              <p role="status" className="break-words px-3 pt-2 text-sm text-amber-700 dark:text-amber-300">
+                No matches for {missedPatterns[0]}{missedPatterns.length > 1 && ` and ${missedPatterns.length - 1} more`}, read as plain text. Turn on &quot;Regular expression&quot; to use patterns.
+              </p>
+            )}
             <div className="h-56">
               <CodeEditor
                 value={outputText}

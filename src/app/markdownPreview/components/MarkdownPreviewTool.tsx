@@ -14,7 +14,7 @@ Start typing your markdown here to see a **live preview**.
 
 - GitHub Flavored Markdown (GFM)
 - Tables, task lists, and strikethrough
-- Code blocks with syntax highlighting
+- Code blocks
 - Export to HTML
 
 ## Example Table

@@ -118,7 +118,7 @@ export default function HighlightedText({
                 segment.highlight ? (
                     <mark
                         key={index}
-                        className="bg-yellow-300 dark:bg-yellow-500/40 text-inherit rounded-sm px-0.5"
+                        className="bg-yellow-300 text-slate-950 rounded-sm px-0.5"
                     >
                         {segment.text}
                     </mark>

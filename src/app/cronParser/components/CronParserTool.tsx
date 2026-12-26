@@ -97,6 +97,7 @@ export default function CronParserTool() {
                 onFieldCountChange={handleFieldCountChange}
                 error={parseResult.error}
                 description={parseResult.description}
+                note={parseResult.note}
                 currentYear={isClientReady ? new Date().getFullYear() : null}
             />
             <CronResultsPanel

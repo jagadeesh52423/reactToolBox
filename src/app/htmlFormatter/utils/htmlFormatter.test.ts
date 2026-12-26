@@ -171,6 +171,41 @@ test('a tag named after a built-in object property is validated like any unknown
   }
 });
 
+test('end tags that HTML lets you leave out are not errors', () => {
+  for (const html of [
+    '<!DOCTYPE html><html><head><title>t</title></head><body><p>one<p>two<ul><li>a<li>b</ul></body></html>',
+    '<html><head><title>t</title><body><p>a',
+    '<!DOCTYPE html><title>t</title></head><p>a</body></html>',
+    '<table><caption>c<colgroup><col><thead><tr><th>a<tbody><tr><td><p>1<td>2<tr><td>3<tfoot><tr><td>4</table>',
+    '<dl><dt>a<dd>b<dt>c<dd>d</dl><ruby>x<rp>(<rt>y<rp>)</ruby>',
+    '<select><optgroup label="a"><option>1<option>2<optgroup label="b"><option>3<hr></select>',
+    '<ul><li>a<ul><li>b</ul><li><p>c<div>d</div></ul><div><p>e<hr></div>',
+  ]) assert.deepEqual(service.validateHTML(html).errors, [], html);
+});
+
+test('each real tag mistake is reported once', () => {
+  const errors = (html: string) => service.validateHTML(html).errors.map((e) => e.message);
+  for (const [html, message] of [
+    ['<div><div><p><span>a</p></div></div>', 'Unclosed tag <span> before </p>'],
+    ['<section><div><ul><li>a</ul></section>', 'Unclosed tag <div> before </section>'],
+    ['<div><div>a</div>', 'Unclosed tag <div>'],
+    ['<ul><li><span>a<li>b</ul>', 'Unclosed tag <span> before </ul>'],
+    ['<div><b><i>x</b></i></div>', 'Unclosed tag <i> before </b>'],
+    ['<div><span>x</div></span>', 'Unclosed tag <span> before </div>'],
+    ['<div></span></div>', 'Unexpected closing tag </span>'],
+    ['<ul><li>a</ul></li>', 'Unexpected closing tag </li>'],
+    ['<p>a<div>b</div></p>', 'Unexpected closing tag </p>'],
+    ['<div><h1>x</h2></div>', 'Mismatched tags: expected </h1>, found </h2>'],
+    ['<h1>x</h2>', 'Mismatched tags: expected </h1>, found </h2>'],
+    ['<div><ul><li>a<li>b</ol></div>', 'Mismatched tags: expected </ul>, found </ol>'],
+    ['<body>a</body></body>', 'Unexpected closing tag </body>'],
+    ['<a href="#"><p>x</a>', 'Unclosed tag <p> before </a>'],
+    ['<dl><dt>a</dl>', 'Unclosed tag <dt> before </dl>'],
+    ['<a href="#">x<a href="#">y</a></a>', 'Invalid nesting: <a> cannot be inside <a>'],
+  ]) assert.deepEqual(errors(html), [message], html);
+  assert.deepEqual(errors('<div><p>x</span></p>'), ['Unexpected closing tag </span>', 'Unclosed tag <div>']);
+});
+
 test('very large or deep input stays small enough to show', () => {
   const large = '<i>&</i>'.repeat(50000);
   assert.equal(service.highlightHTML(large), '&lt;i&gt;&amp;&lt;/i&gt;'.repeat(50000));
@@ -212,7 +247,8 @@ test('highlighted output is escaped: it reads back as the input and creates only
 
 test('long awkward input is handled quickly', () => {
   const awkward = ['<a'.repeat(20000), `<a ${'b'.repeat(100000)}>`, `<a b${' '.repeat(100000)}>`, '<!--'.repeat(20000),
-    '</x>'.repeat(20000) + '<p>'.repeat(5000), '<!--c-->'.repeat(20000), '<pre>'.repeat(5000), '< '.repeat(50000)];
+    '</x>'.repeat(20000) + '<p>'.repeat(5000), '<!--c-->'.repeat(20000), '<pre>'.repeat(5000), '< '.repeat(50000),
+    '<thead><caption><head>'.repeat(5000), '<div>'.repeat(5000) + '</p>'.repeat(20000) + '</span>'.repeat(20000)];
   const started = Date.now();
   for (const source of awkward) {
     service.highlightHTML(source);

@@ -35,3 +35,10 @@ test('comparison flags malformed hex and waits for both values', () => {
   assert.equal(compareChecksum(' ', abc), '');
   assert.equal(compareChecksum(abc, ''), '');
 });
+
+test('comparison takes the hash out of a sha256sum line or a sha256: prefix', () => {
+  for (const line of [`${abc}  file.iso`, `${abc} *file.iso`, `sha256:${abc}`]) {
+    assert.equal(compareChecksum(line, abc), 'Checksums match.', line);
+  }
+  assert.match(compareChecksum(`${abc}00`, abc), /64 hexadecimal/);
+});

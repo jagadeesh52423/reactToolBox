@@ -31,8 +31,8 @@ function truncate(s: string, max: number = 40): string {
   return s.length > max ? s.slice(0, max) + '...' : s;
 }
 
-function getAllPaths(data: JSONValue, path: JsonPath = []): PathSuggestion[] {
-  const results: PathSuggestion[] = [];
+// Collects into one list: push(...list) overflows the stack on a large document
+function getAllPaths(data: JSONValue, path: JsonPath = [], results: PathSuggestion[] = []): PathSuggestion[] {
   if (!isContainer(data)) return results;
 
   const entries = Object.entries(data as Record<string, JSONValue>);
@@ -50,7 +50,7 @@ function getAllPaths(data: JSONValue, path: JsonPath = []): PathSuggestion[] {
     }
     results.push({ path: childPath, pathString, type, preview });
     // Recurse into children
-    results.push(...getAllPaths(value, childPath));
+    getAllPaths(value, childPath, results);
   }
   return results;
 }

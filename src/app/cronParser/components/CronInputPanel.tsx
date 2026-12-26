@@ -26,6 +26,7 @@ interface CronInputPanelProps {
   onFieldCountChange: (count: CronFieldCount) => void;
   error: string | null;
   description: string;
+  note?: string;
   currentYear: number | null;
 }
 
@@ -158,6 +159,7 @@ export default function CronInputPanel({
   onFieldCountChange,
   error,
   description,
+  note,
   currentYear,
 }: CronInputPanelProps) {
   const yearOptions = currentYear === null ? [] : getYearOptions(currentYear).map(value => ({ label: value, value }));
@@ -200,6 +202,7 @@ export default function CronInputPanel({
               {description}
             </p>
           )}
+          {note && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{note}</p>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Cron field count">

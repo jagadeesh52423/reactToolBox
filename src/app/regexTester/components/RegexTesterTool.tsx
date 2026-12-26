@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useRegexResult } from '../hooks/useRegexResult';
 import type { MatchInfo } from '../utils/evaluateRegex';
+import { readRegexLiteral } from '../utils/regexLiteral';
 import RegexInputBar from './RegexInputBar';
 import TestStringPanel from './TestStringPanel';
 import ResultsPanel from './ResultsPanel';
@@ -26,7 +27,8 @@ export default function RegexTesterTool() {
     const urlTest = searchParams.get('test');
 
     const [pattern, setPattern] = useLocalStorage('reactToolBox_regexTester_pattern', '');
-    const [flags, setFlags] = useState<Flags>({ g: true, i: false, m: false, s: false, u: false });
+    const [keepSlashes, setKeepSlashes] = useState(false);
+    const [toggledFlags, setFlags] = useState<Flags>({ g: true, i: false, m: false, s: false, u: false });
     const [testString, setTestString] = useLocalStorage('reactToolBox_regexTester_testString', '');
 
     // URL params take priority on mount
@@ -45,6 +47,18 @@ export default function RegexTesterTool() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    const literal = useMemo(() => readRegexLiteral(pattern), [pattern]);
+    const applied = keepSlashes ? null : literal;
+    const source = applied?.source ?? pattern;
+    // A literal carries its own flags, so the buttons show and edit those.
+    const flags = useMemo<Flags>(() => applied ? {
+        g: applied.flags.includes('g'),
+        i: applied.flags.includes('i'),
+        m: applied.flags.includes('m'),
+        s: applied.flags.includes('s'),
+        u: applied.flags.includes('u'),
+    } : toggledFlags, [applied, toggledFlags]);
+
     // Build the flag string from the flags object
     const flagString = useMemo(() => {
         return (Object.keys(flags) as (keyof Flags)[])
@@ -52,15 +66,22 @@ export default function RegexTesterTool() {
             .join('');
     }, [flags]);
 
-    const result = useRegexResult(pattern, flagString, testString);
+    const result = useRegexResult(source, flagString, testString);
     const matches = result?.status === 'success' ? result.matches : EMPTY_MATCHES;
 
     const handleFlagToggle = useCallback((flag: keyof Flags) => {
-        setFlags((prev) => ({ ...prev, [flag]: !prev[flag] }));
-    }, []);
+        if (applied) {
+            const next = applied.flags.includes(flag) ? applied.flags.replace(flag, '') : applied.flags + flag;
+            setPattern(`/${applied.source}/${next}`);
+        } else {
+            setFlags((prev) => ({ ...prev, [flag]: !prev[flag] }));
+        }
+    }, [applied, setPattern]);
 
-    const handlePresetSelect = useCallback((presetPattern: string) => {
-        setPattern(presetPattern);
+    // "Match the slashes" holds only for the pattern it was chosen for.
+    const handlePatternChange = useCallback((nextPattern: string) => {
+        setPattern(nextPattern);
+        setKeepSlashes(false);
     }, [setPattern]);
 
     return (
@@ -69,9 +90,12 @@ export default function RegexTesterTool() {
                 pattern={pattern}
                 flags={flags}
                 error={result?.status === 'invalid' ? result.message : null}
-                onPatternChange={setPattern}
+                onPatternChange={handlePatternChange}
                 onFlagToggle={handleFlagToggle}
-                onPresetSelect={handlePresetSelect}
+                onPresetSelect={handlePatternChange}
+                literal={literal}
+                keepSlashes={keepSlashes}
+                onKeepSlashesChange={setKeepSlashes}
             />
             <div className="grid min-h-0 min-w-0 flex-1 gap-4 lg:grid-cols-2 lg:grid-rows-1">
                 <TestStringPanel
@@ -81,7 +105,7 @@ export default function RegexTesterTool() {
                 />
                 <ResultsPanel
                     matches={matches}
-                    pattern={pattern}
+                    pattern={source}
                     testString={testString}
                     flags={flagString}
                     result={result}

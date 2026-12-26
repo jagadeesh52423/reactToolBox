@@ -126,3 +126,12 @@ test('reverse takes the current output as input and retains the selected CSV del
   assert.equal(reverseConversion(output, 'json', 'json', '\t'), null);
   assert.throws(() => reverseConversion('{', 'csv', 'json', '\t'), /Invalid JSON/);
 });
+
+test('YAML dates and times keep the text they were written with', () => {
+  const text = "- a: 2024-01-01\n  b: 2024-01-01 10:00:00 +05:30\n  quoted: '2024-01-01'\n  2024-01-02: key\n";
+  const data = parseYAML(text);
+  assert.deepEqual(JSON.parse(serializeJSON(data)), [{ a: '2024-01-01', b: '2024-01-01 10:00:00 +05:30', quoted: '2024-01-01', '2024-01-02': 'key' }]);
+  assert.equal(serializeCSV(data, ','), 'a,b,quoted,2024-01-02\n2024-01-01,2024-01-01 10:00:00 +05:30,2024-01-01,key');
+  assert.equal(serializeYAML(data), text.replace('2024-01-02:', "'2024-01-02':"));
+  assert.equal(serializeYAML(parseYAML('a: !!timestamp 2024-01-01')), 'a: 2024-01-01\n');
+});

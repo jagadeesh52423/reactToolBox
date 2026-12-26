@@ -48,6 +48,6 @@ export function stringifyJSON(value: unknown, spaces?: number): string {
 
 export function formatCell(value: unknown): string {
   if (value === undefined) return '';
-  if (typeof value === 'object') return stringifyJSON(value);
+  if (typeof value === 'object' && !(value instanceof String)) return stringifyJSON(value);
   return String(value);
 }

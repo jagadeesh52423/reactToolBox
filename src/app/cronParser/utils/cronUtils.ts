@@ -9,6 +9,7 @@
  * - 6-field with seconds: second minute hour day-of-month month day-of-week
  * - 7-field with seconds+year: second minute hour day-of-month month day-of-week year
  * - Named days (MON-SUN, Mon-Sun) and months (JAN-DEC, Jan-Dec)
+ * - Quartz `?` in the two day fields, read as `*`
  */
 
 const MONTH_NAMES = [
@@ -74,7 +75,10 @@ export interface CronParseResult {
   error: string | null;
   fields: CronFields | null;
   fieldCount: CronFieldCount;
+  note?: string;
 }
+
+const QUARTZ_NOTE = 'Weekday numbers here start at 0 = Sunday, but Quartz starts at 1 = Sunday. Use SUN–SAT to avoid the difference.';
 
 /**
  * Replaces named day/month tokens with their numeric equivalents.
@@ -221,6 +225,10 @@ export function parseCronExpression(expression: string): CronParseResult {
     [second, minute, hour, dayOfMonth, month, dayOfWeek, year] = parts;
   }
 
+  const quartzWeekday = dayOfMonth === '?' && /(^|[,-])\d/.test(dayOfWeek);
+  if (dayOfMonth === '?') dayOfMonth = '*';
+  if (dayOfWeek === '?') dayOfWeek = '*';
+
   // Replace named values
   month = replaceNamedValues(month, NAMED_MONTHS);
   // SUN is 7 when it ends a range.
@@ -259,7 +267,8 @@ export function parseCronExpression(expression: string): CronParseResult {
 
   const description = generateDescription(fields, fieldCount);
 
-  return { isValid: true, description, error: null, fields, fieldCount };
+  const note = quartzWeekday ? QUARTZ_NOTE : undefined;
+  return { isValid: true, description, error: null, fields, fieldCount, note };
 }
 
 /**

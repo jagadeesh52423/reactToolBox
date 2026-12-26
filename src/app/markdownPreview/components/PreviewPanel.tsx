@@ -49,6 +49,9 @@ export default function PreviewPanel({
                     Export HTML
                 </button>
             </PanelHeader>
+            <p className="border-b border-slate-200 px-4 py-1.5 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-400">
+                Pictures from other websites are not loaded here; an exported file still links to them.
+            </p>
 
             <div className="min-h-56 flex-1 overflow-auto lg:min-h-0">
                 {renderedHtml ? (

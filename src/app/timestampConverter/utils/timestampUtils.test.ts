@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { computeConversions, isValidTimezone, parseInput } from './timestampUtils';
+import { computeConversions, getRelativeTime, isValidTimezone, parseInput } from './timestampUtils';
 
 test('auto-detection handles 12-digit and negative milliseconds', () => {
   assert.equal(parseInput('946684800000')?.toISOString(), '2000-01-01T00:00:00.000Z');
@@ -67,4 +67,24 @@ test('keeps accepting real dates in every supported format', () => {
   ]) {
     assert.notEqual(parseInput(input), null, input);
   }
+});
+
+test('detects microseconds and nanoseconds without rounding up', () => {
+  for (const input of ['1700000000123999', '1700000000123999999', '-1700000000123999999']) {
+    const sign = input.startsWith('-') ? -1 : 1;
+    assert.equal(parseInput(input)?.getTime(), sign * 1_700_000_000_123, input);
+  }
+  assert.equal(parseInput('+1700000000123999999.5')?.getTime(), 1_700_000_000_123);
+  assert.equal(parseInput('5000000', 'microseconds')?.getTime(), 5_000);
+  assert.equal(parseInput('5000000', 'nanoseconds')?.getTime(), 5);
+  assert.equal(parseInput('253402300799999')?.toISOString(), '9999-12-31T23:59:59.999Z');
+});
+
+test('relative time counts calendar years', (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-26T00:00:00Z') });
+  const relative = (iso: string) => getRelativeTime(new Date(iso));
+  assert.equal(relative('2024-01-02T00:00:00Z'), '2 years ago');
+  assert.equal(relative('2025-12-26T00:00:00Z'), '1 year ago');
+  assert.equal(relative('2025-12-27T00:00:00Z'), '11 months ago');
+  assert.equal(relative('2029-12-26T00:00:00Z'), '3 years from now');
 });

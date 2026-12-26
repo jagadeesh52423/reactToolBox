@@ -8,7 +8,8 @@ import {
   toCamelCase, toPascalCase, toSnakeCase, toKebabCase,
   toConstantCase, toDotCase, toPathCase, toAlternatingCase, toInverseCase,
   countCharacters, countWords, countLines,
-  trimWhitespace, removeExtraSpaces, encodeURL, decodeURL
+  trimWhitespace, removeExtraSpaces, sortLines, removeDuplicateLines, removeEmptyLines,
+  encodeURL, decodeURL
 } from '../utils/textUtils';
 import TextStatusBar from './TextStatusBar';
 import {
@@ -55,6 +56,9 @@ const TRANSFORM_OPTIONS: TransformOption[] = [
   // Formatting
   { id: 'trim', label: 'Trim Whitespace', description: 'Remove leading and trailing whitespace', transform: trimWhitespace, category: 'format' },
   { id: 'singlespace', label: 'Remove Extra Spaces', description: 'Replace multiple spaces with single space', transform: removeExtraSpaces, category: 'format' },
+  { id: 'sortlines', label: 'Sort lines', description: 'Sort lines A to Z, with item2 before item10', transform: sortLines, category: 'format' },
+  { id: 'uniquelines', label: 'Remove duplicate lines', description: 'Keep the first of each identical line', transform: removeDuplicateLines, category: 'format' },
+  { id: 'emptylines', label: 'Remove empty lines', description: 'Remove blank lines', transform: removeEmptyLines, category: 'format' },
 
   // Encoding
   { id: 'encodeurl', label: 'URL Encode', description: 'Encode special characters for URLs', transform: encodeURL, category: 'encoding' },

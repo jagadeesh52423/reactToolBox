@@ -8,7 +8,7 @@ A comprehensive collection of web-based developer tools built with Next.js, Reac
 Advanced color selection and manipulation tool with multiple input methods:
 - **Multiple Color Spaces**: HEX, RGB, HSL, HSV support with real-time conversion
 - **Interactive Color Wheel**: Intuitive hue selection with visual feedback
-- **Comprehensive Palettes**: Material Design, Tailwind CSS, Bootstrap, and CSS named colors
+- **Palettes**: Material, pastel, vintage and neon colors, and CSS named colors
 - **Color Harmony**: Generate complementary, analogous, and triadic color schemes
 - **Eyedropper Tool**: Sample colors directly from your screen (supported browsers)
 - **Random Color Generator**: Generate random colors with one click
@@ -19,7 +19,7 @@ Advanced color selection and manipulation tool with multiple input methods:
 Interactive JSON viewer and editor with advanced features:
 - **Tree View Visualization**: Collapsible/expandable JSON structure
 - **Advanced Search**: Fuzzy search with filtering capabilities
-- **Side-by-Side Compare**: Compare two JSON objects with diff highlighting
+- **Schema Validation**: Check the document against a local JSON Schema (Draft 7)
 - **Edit Capabilities**: Modify JSON values inline
 - **Search & Filter**: Hide non-matching nodes for better focus
 - **Export Options**: Download modified JSON
@@ -42,7 +42,7 @@ Clean and format HTML code:
 - **Pretty Print**: Format HTML with proper indentation
 - **Syntax Highlighting**: Colored HTML syntax display
 - **Copy to Clipboard**: Easy copying of formatted code
-- **Real-time Processing**: Instant formatting as you type
+- **Validation**: Lists unclosed and mismatched tags
 
 ### 📊 **Mermaid Editor**
 Advanced diagram creation tool:
@@ -88,6 +88,8 @@ Comments only affect the supported custom layouts. Mermaid handles other diagram
 Collection of text transformation tools:
 - **Case Conversion**: Transform text between different cases
 - **Text Processing**: Various text manipulation utilities
+- **Line Tools**: Sort lines, remove duplicate lines and remove empty lines
+- **Find & Replace**: Takes text literally; turn on **Regular expression** (off by default) to use patterns
 
 ### 🔤 **Text Case Converter**
 Convert text between different case formats:
@@ -102,6 +104,7 @@ Encode and decode Base64 text and files:
 - **Text Mode**: Encode/decode arbitrary text to/from Base64
 - **File Mode**: Drag-and-drop file encoding
 - **Copy & Download**: One-click copy or download results
+- **Binary Content**: Download decoded content that is not text as a file
 
 ### ⏰ **Cron Parser**
 Parse and debug cron expressions:
@@ -121,8 +124,15 @@ Convert CSV, JSON, YAML, and plain-text tables in one workspace.
 ### 📝 **Markdown Preview**
 Live Markdown editor with instant preview:
 - **Split Pane**: Side-by-side editing and rendered output
-- **GitHub-Flavored Markdown**: Tables, task lists, syntax highlighting
+- **GitHub-Flavored Markdown**: Tables, task lists
+- **Private**: Pictures, video and audio from other websites are not loaded in the preview
 - **Export**: Download rendered HTML
+
+### 🔗 **URL Inspector**
+Take a URL apart and rebuild it. The URL is never opened or saved:
+- **Query Parameters**: Edit decoded keys and values, add or remove parameters; the URL updates as you type
+- **Tracking Tags**: Remove `utm_*`, `gclid`, `fbclid` and `msclkid` with one click
+- **Components**: Protocol, hostname, port, path and fragment
 
 ### 🔍 **Regex Tester**
 Test and debug regular expressions:
@@ -130,10 +140,14 @@ Test and debug regular expressions:
 - **Capture Groups**: Inspect named and numbered capture groups
 - **Flag Controls**: Toggle global, case-insensitive, multiline flags
 
+### 🪪 **JWT Decoder**
+Read a token's header and payload locally, without verifying its signature:
+- **Dates**: `exp`, `iat` and `nbf` as local time, and whether the token has expired or is not valid yet
+
 ### 🕐 **Timestamp Converter**
 Convert between Unix timestamps and human-readable dates:
 - **Bidirectional**: Unix epoch to date and date to epoch
-- **Multiple Formats**: Seconds, milliseconds, ISO 8601
+- **Multiple Formats**: Seconds, milliseconds, microseconds, nanoseconds, ISO 8601
 - **Timezone Support**: View conversions in different timezones
 
 ### 🆔 **UUID Generator**
@@ -191,30 +205,43 @@ Generate unique identifiers in bulk:
 4. **Open in browser**
    Navigate to [http://localhost:3012](http://localhost:3012) to see the application.
 
+### Optional settings
+
+Set these in `.env.local` or in your host's settings:
+
+- `NEXT_PUBLIC_SITE_URL`: the public address of the site, used for the sitemap and canonical links.
+- `NEXT_PUBLIC_GA_ID`: a Google Analytics (GA4) measurement ID. Without it, no analytics code and no cookie banner are shown. Turn off "Enhanced measurement" in the property's web data stream first. Otherwise moves between tools count twice, and Google also receives the addresses of links that visitors click.
+
 ## 📁 Project Structure
 
 ```
 src/
 ├── app/                          # Next.js App Router pages
 │   ├── base64/                  # Base64 Codec
+│   ├── checksum/                # SHA-256 Checksum
 │   ├── colorPicker/             # Color Picker
 │   ├── cronParser/              # Cron Parser
 │   ├── csvConverter/            # Legacy redirect and conversion utilities
 │   ├── htmlFormatter/           # HTML Formatter
 │   ├── jsonCompare/             # JSON Compare
+│   ├── jsonSchema/              # Legacy redirect and schema validation
 │   ├── jsonVisualizer/          # JSON Visualizer
+│   ├── jwtDecoder/              # JWT Decoder
 │   ├── markdownPreview/         # Markdown Preview
 │   ├── mermaidEditor/           # Mermaid Diagram Editor
 │   ├── regexTester/             # Regex Tester
-│   ├── svgEditor/               # SVG Editor
+│   ├── svgEditor/               # Legacy redirect to the Mermaid Editor
 │   ├── textCompare/             # Text Compare
 │   ├── textTable/               # Table Converter & Editor
 │   ├── textUtilities/           # Text Utilities
 │   ├── timestampConverter/      # Timestamp Converter
-│   └── uuidGenerator/           # UUID Generator
+│   ├── urlInspector/            # URL Inspector
+│   ├── uuidGenerator/           # UUID Generator
+│   └── globals.css              # Global styles
 ├── components/                  # Shared React components
 │   └── ToolsNavigation.tsx      # Main navigation component
-└── globals.css                  # Global styles
+├── hooks/                       # Shared React hooks
+└── lib/                         # Tool list, analytics and shared logic
 ```
 
 ## 🎯 Recent Enhancements

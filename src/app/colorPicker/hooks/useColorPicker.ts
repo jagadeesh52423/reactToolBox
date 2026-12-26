@@ -5,8 +5,9 @@
  * Follows Separation of Concerns and Single Responsibility principles
  */
 
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
+import { useToast } from '@/hooks/useToast';
 import { ColorService } from '../services/ColorService';
 import {
   ColorState,
@@ -17,7 +18,6 @@ import {
   RGB,
   HSL,
   HSV,
-  Notification,
 } from '../models/ColorModels';
 
 export const useColorPicker = (initialColor: string = '#3498db') => {
@@ -35,7 +35,7 @@ export const useColorPicker = (initialColor: string = '#3498db') => {
   const [activeFormatTab, setActiveFormatTab] = useState<ColorFormat>(ColorFormat.HEX);
   const [activePickerTab, setActivePickerTab] = useState<PickerTab>(PickerTab.INPUTS);
   const [selectedPalette, setSelectedPalette] = useState<PaletteName>('material');
-  const [notification, setNotification] = useState<Notification | null>(null);
+  const { toast, showToast: showNotification, clearToast } = useToast();
 
   const setColor = useCallback((hex: string, channels?: Partial<Omit<ColorState, 'hex'>>) => {
     setEditedColor({ ...colorService.getColorState(hex), ...channels });
@@ -81,22 +81,6 @@ export const useColorPicker = (initialColor: string = '#3498db') => {
     const randomHex = colorService.generateRandomColor();
     updateHex(randomHex);
   }, [colorService, updateHex]);
-
-  /**
-   * Show notification
-   */
-  const showNotification = useCallback(
-    (message: string, type: 'success' | 'error' | 'info') => {
-      setNotification({ message, type });
-    },
-    []
-  );
-
-  useEffect(() => {
-    if (!notification) return;
-    const timer = setTimeout(() => setNotification(null), 3000);
-    return () => clearTimeout(timer);
-  }, [notification]);
 
   /**
    * Use eyedropper API
@@ -202,8 +186,8 @@ export const useColorPicker = (initialColor: string = '#3498db') => {
     setSelectedPalette,
 
     // Notification
-    notification,
-    showNotification,
+    toast,
+    clearToast,
 
     // Service
     colorService,

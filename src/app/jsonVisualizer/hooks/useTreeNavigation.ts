@@ -17,9 +17,9 @@ function buildFlatNodes(
   data: JSONValue,
   expandedPaths: Set<string>,
   path: JsonPath = [],
-  level: number = 0
+  level: number = 0,
+  nodes: JsonNode[] = [] // one list: push(...list) overflows the stack on a large document
 ): JsonNode[] {
-  const nodes: JsonNode[] = [];
   const pathStr = JSON.stringify(path);
   const key = path.length > 0 ? path[path.length - 1] : 'root';
 
@@ -35,7 +35,7 @@ function buildFlatNodes(
     });
     if (expandedPaths.has(pathStr) || path.length === 0) {
       data.forEach((item, index) => {
-        nodes.push(...buildFlatNodes(item, expandedPaths, [...path, String(index)], level + 1));
+        buildFlatNodes(item, expandedPaths, [...path, String(index)], level + 1, nodes);
       });
     }
   } else if (isContainer(data)) {
@@ -51,7 +51,7 @@ function buildFlatNodes(
     });
     if (expandedPaths.has(pathStr) || path.length === 0) {
       entries.forEach(([k, v]) => {
-        nodes.push(...buildFlatNodes(v, expandedPaths, [...path, k], level + 1));
+        buildFlatNodes(v, expandedPaths, [...path, k], level + 1, nodes);
       });
     }
   } else {

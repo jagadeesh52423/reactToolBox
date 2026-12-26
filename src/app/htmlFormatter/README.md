@@ -81,9 +81,8 @@ htmlFormatter/
 │   ├── HtmlFormatterTool.tsx (refactored main)
 │   ├── HTMLInput.tsx
 │   ├── HTMLOutput.tsx
-│   ├── FormatControls.tsx
-│   ├── ErrorDisplay.tsx
-│   └── Notification.tsx
+│   ├── StatusBar.tsx
+│   └── ValidationResults.tsx
 │
 └── page.tsx                 # Next.js page
 ```

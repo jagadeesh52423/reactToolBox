@@ -70,7 +70,14 @@ export default function TimestampConverterTool() {
 
   const handleUseCurrentTime = useCallback(() => {
     const now = Date.now();
-    setInput(String(unit === 'milliseconds' ? now : Math.floor(now / 1000)));
+    const values = {
+      auto: String(Math.floor(now / 1000)),
+      seconds: String(Math.floor(now / 1000)),
+      milliseconds: String(now),
+      microseconds: `${now}000`,
+      nanoseconds: `${now}000000`,
+    };
+    setInput(values[unit]);
   }, [setInput, unit]);
 
   const handleDatePickerChange = useCallback((value: string) => {

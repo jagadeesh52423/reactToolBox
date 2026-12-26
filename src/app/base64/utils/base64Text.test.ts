@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decodeBase64Text, encodeBase64Text, isBase64Text } from './base64Text';
+import { decodeBase64Bytes, decodeBase64Text, decodedFileName, encodeBase64Text, isBase64Text } from './base64Text';
 
 test('auto-detection requires Base64 that decodes to valid UTF-8', () => {
   assert.equal(isBase64Text('Y2Fmw6k='), true);
@@ -43,4 +43,33 @@ test('auto-detection stays fast on long runs of spaces', () => {
   const startedAt = performance.now();
   assert.equal(isBase64Text(`a${' '.repeat(100_000)}b`), false);
   assert.ok(performance.now() - startedAt < 1000);
+});
+
+test('decodes URL-safe input and data URLs, and tells binary content from invalid input', () => {
+  assert.equal(decodeBase64Text('Pz8_'), '???');
+  assert.equal(decodeBase64Text('data:text/plain;base64,aGVsbG8='), 'hello');
+  assert.throws(() => decodeBase64Text('iVBORw0KGgo='), TypeError);
+  for (const input of ['a+b_', 'hello!']) {
+    assert.throws(() => decodeBase64Text(input), { name: 'InvalidCharacterError' });
+  }
+});
+
+test('auto-detection knows data URLs and common files, but not words or numbers', () => {
+  assert.equal(isBase64Text('data:text/plain;base64,aGVsbG8='), true);
+  assert.equal(isBase64Text('iVBORw0KGgo='), true);
+  for (const input of ['12345678', 'password', 'user_name', 'well-known', '2024-01-15', 'Pz8_',
+    'data:text/plain;base64,aGk= is a data URL', 'H4sI=abc']) {
+    assert.equal(isBase64Text(input), false, input);
+  }
+});
+
+test('keeps the exact bytes of binary content and names the file by its first bytes', () => {
+  const bytes = Uint8Array.from({ length: 256 }, (_, index) => index);
+  assert.deepEqual(decodeBase64Bytes(Buffer.from(bytes).toString('base64url')), bytes);
+  for (const [start, name] of [
+    ['\x89PNG\r\n\x1a\n', 'png'], ['\xff\xd8\xff', 'jpg'], ['GIF87a', 'gif'], ['GIF89a', 'gif'],
+    ['%PDF-', 'pdf'], ['PK\x03\x04', 'zip'], ['\x1f\x8b\x08', 'gz'], ['\x89PN', 'bin'], ['', 'bin'],
+  ]) {
+    assert.equal(decodedFileName(Buffer.from(start, 'latin1')), `decoded.${name}`, name);
+  }
 });

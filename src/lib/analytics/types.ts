@@ -2,6 +2,9 @@
 export interface AnalyticsProvider {
   name: string;
   load(): void;
-  pageview(url: string): void;
+  /** Consent withdrawn: send nothing more and remove the cookies, until load() is called again. */
+  stop(): void;
+  /** Counts the page that is open now. */
+  pageview(): void;
   event(name: string, props?: Record<string, unknown>): void;
 }

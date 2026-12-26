@@ -8,7 +8,7 @@ import { useToast } from '@/hooks/useToast';
 import ControlBar from './ControlBar';
 import InputPanel from './InputPanel';
 import OutputPanel from './OutputPanel';
-import { decodeBase64Text, encodeBase64Text, isBase64Text } from '../utils/base64Text';
+import { decodeBase64Bytes, decodeBase64Text, encodeBase64Text, isBase64Text } from '../utils/base64Text';
 
 /**
  * Base64Tool Component
@@ -21,29 +21,20 @@ export default function Base64Tool() {
     const urlInput = searchParams.get('input');
     const urlMode = searchParams.get('mode');
 
-    const [storedInput, setStoredInput] = useLocalStorage<string>('reactToolBox_base64_input', '');
     const [storedMode, setStoredMode] = useLocalStorage<'encode' | 'decode'>('reactToolBox_base64_mode', 'encode');
 
-    const [input, setInputRaw] = useState<string>(urlInput || '');
+    // Never saved: people decode credentials here.
+    const [input, setInput] = useState<string>(urlInput || '');
     const [mode, setModeRaw] = useState<'encode' | 'decode'>(
         urlMode === 'encode' || urlMode === 'decode' ? urlMode : 'encode'
     );
 
-    // Restore from localStorage when no URL params are present (after hydration)
+    // Restore the mode when the URL does not set it (after hydration)
     useEffect(() => {
-        if (!urlInput && storedInput) {
-            setInputRaw(storedInput);
-        }
         if (!urlMode && storedMode !== 'encode') {
             setModeRaw(storedMode);
         }
-    }, [storedInput, storedMode, urlInput, urlMode]);
-
-    // Wrap setters to also persist to localStorage
-    const setInput = useCallback((value: string) => {
-        setInputRaw(value);
-        setStoredInput(value);
-    }, [setStoredInput]);
+    }, [storedMode, urlMode]);
 
     const setMode = useCallback((value: 'encode' | 'decode') => {
         setModeRaw(value);
@@ -68,7 +59,7 @@ export default function Base64Tool() {
         if (detectedMode !== mode) setMode(detectedMode);
     }, [detectedMode, mode, setMode]);
 
-    const { output, error } = useMemo(() => {
+    const { output, error, binary } = useMemo(() => {
         const text = uploadedFile?.encoded ?? input;
         if (uploadedFile && detectedMode === 'encode') return { output: text, error: null };
         if (!text || (detectedMode === 'decode' && !text.trim())) return { output: '', error: null };
@@ -76,13 +67,12 @@ export default function Base64Tool() {
         try {
             const output = detectedMode === 'encode' ? encodeBase64Text(text) : decodeBase64Text(text);
             return { output, error: null };
-        } catch {
-            return {
-                output: '',
-                error: detectedMode === 'decode'
-                    ? 'Invalid Base64 input. The text could not be decoded.'
-                    : 'Failed to encode the input text.',
-            };
+        } catch (reason) {
+            if (detectedMode === 'encode') return { output: '', error: 'Failed to encode the input text.' };
+            // TextDecoder throws a TypeError; atob does not.
+            return reason instanceof TypeError
+                ? { output: '', error: 'Valid Base64, but the content is not text.', binary: decodeBase64Bytes(text) }
+                : { output: '', error: 'Invalid Base64 input. The text could not be decoded.' };
         }
     }, [input, uploadedFile, detectedMode]);
 
@@ -183,6 +173,7 @@ export default function Base64Tool() {
                 <OutputPanel
                     output={output}
                     error={error}
+                    binary={binary}
                     mode={detectedMode}
                     canReuse={!uploadedFile && !error && Boolean(output)}
                     onReuse={handleReuse}

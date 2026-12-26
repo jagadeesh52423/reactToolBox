@@ -295,10 +295,12 @@ export interface JsonTreeViewProps {
  * Ref interface for tree view imperative handles
  */
 export interface JsonTreeViewRef {
-    expandAll: () => Promise<void>;
-    collapseAll: () => Promise<void>;
+    expandAll: () => void;
+    collapseAll: () => void;
     search: (options: SearchOptions) => void;
     toggle: () => void;
+    /** For a new text or an undo: what is open below the root may belong to another item then */
+    closeForms: () => void;
 }
 
 // ============================================================================

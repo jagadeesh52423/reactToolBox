@@ -10,15 +10,24 @@ export interface ConversionResult {
   value: string;
 }
 
-export type TimestampUnit = 'auto' | 'seconds' | 'milliseconds';
+export type TimestampUnit = 'auto' | 'seconds' | 'milliseconds' | 'microseconds' | 'nanoseconds';
 
 const MILLISECONDS_PER_SECOND = 1000;
 const AUTO_MILLISECONDS_THRESHOLD = 100_000_000_000;
+// The year 10000 in milliseconds: 9999-12-31 is a common "no end date".
+const AUTO_MICROSECONDS_THRESHOLD = 253_402_300_800_000;
+const AUTO_NANOSECONDS_THRESHOLD = 100_000_000_000_000_000;
+
+function detectUnit(magnitude: number): Exclude<TimestampUnit, 'auto'> {
+  if (magnitude >= AUTO_NANOSECONDS_THRESHOLD) return 'nanoseconds';
+  if (magnitude >= AUTO_MICROSECONDS_THRESHOLD) return 'microseconds';
+  return magnitude >= AUTO_MILLISECONDS_THRESHOLD ? 'milliseconds' : 'seconds';
+}
 
 /**
  * Parse user input into a Date object.
  *
- * Auto mode treats numeric magnitudes of 100 billion and above as milliseconds.
+ * Auto mode reads magnitudes from 1e11 as milliseconds, about 2.5e14 as microseconds and 1e17 as nanoseconds.
  */
 export function parseInput(input: string, unit: TimestampUnit = 'auto'): Date | null {
   const trimmed = input.trim();
@@ -26,14 +35,18 @@ export function parseInput(input: string, unit: TimestampUnit = 'auto'): Date | 
 
   const num = Number(trimmed);
   if (Number.isFinite(num)) {
-    const isMilliseconds = unit === 'milliseconds'
-      || (unit === 'auto' && Math.abs(num) >= AUTO_MILLISECONDS_THRESHOLD);
+    const resolved = unit === 'auto' ? detectUnit(Math.abs(num)) : unit;
     let milliseconds = num;
-    if (!isMilliseconds) {
+    if (resolved === 'seconds') {
       // Shift decimals before parsing so Date won't truncate 1.001 seconds to 1000 ms.
       milliseconds = /^[+-]?\d*\.\d+$/.test(trimmed)
         ? Number(`${trimmed}e3`)
         : num * MILLISECONDS_PER_SECOND;
+    } else if (resolved !== 'milliseconds') {
+      const perMillisecond = resolved === 'microseconds' ? 1_000 : 1_000_000;
+      // A 19-digit Number rounds, which can carry into the milliseconds; BigInt truncates.
+      const whole = /^([+-]?\d+)(?:\.\d*)?$/.exec(trimmed)?.[1];
+      milliseconds = whole ? Number(BigInt(whole) / BigInt(perMillisecond)) : num / perMillisecond;
     }
     const date = new Date(milliseconds);
     return Number.isNaN(date.getTime()) ? null : date;
@@ -125,7 +138,12 @@ export function getRelativeTime(date: Date): string {
   const months = Math.floor(days / 30);
   if (months < 12) return `${months} month${months !== 1 ? 's' : ''} ${suffix}`;
 
-  const years = Math.floor(months / 12);
+  // Calendar years: 30-day months would make a year 360 days long.
+  const [from, to] = diffMs >= 0 ? [date, new Date(now)] : [new Date(now), date];
+  const anniversary = new Date(from);
+  anniversary.setUTCFullYear(to.getUTCFullYear());
+  const years = to.getUTCFullYear() - from.getUTCFullYear() - (anniversary > to ? 1 : 0);
+  if (years < 1) return `11 months ${suffix}`;
   return `${years} year${years !== 1 ? 's' : ''} ${suffix}`;
 }
 

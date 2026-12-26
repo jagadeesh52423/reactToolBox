@@ -1,6 +1,6 @@
 'use client';
 
-import { useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import StepTabs from '@/components/common/StepTabs';
 import { getConversionExample } from '@/app/csvConverter/utils/conversionExample';
@@ -27,7 +27,7 @@ type InputDelimiter = Delimiter | 'auto';
 type ConcreteSource = Exclude<SourceFormat, 'auto'>;
 type Draft = { input: string; format: SourceFormat; delimiter: InputDelimiter };
 type Source = { draft: Draft; format: ConcreteSource; delimiter: Delimiter };
-type Work = { sheet: Sheet; source: Source | null };
+type Work = { sheet: Sheet; source: Source | null; edited?: boolean };
 type Previous = {
   draft: Draft;
   work: Work;
@@ -38,6 +38,19 @@ type Previous = {
   widths: number[];
   scroll: { top: number; left: number };
 };
+
+// Outlives the component, so the table and the open step are still there after a visit to another tool.
+let kept: { work: Work | null; step: Step } = { work: null, step: 'Editor' };
+const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+  event.preventDefault();
+  event.returnValue = '';
+};
+
+// The warning stays on while another tool is open, because a reload there loses the edits too.
+function keepWork(work: Work | null, step: Step) {
+  kept = { work, step };
+  window[work?.edited ? 'addEventListener' : 'removeEventListener']('beforeunload', warnBeforeUnload);
+}
 
 function resolvedSource(draft: Draft, detected: ReturnType<typeof detectSource>): Source {
   return {
@@ -97,11 +110,11 @@ export default function TextTableTool() {
   const [legacyFormat] = useLocalStorage<'csv' | 'json' | 'yaml'>('reactToolBox_csvConverter_inputFmt', 'csv');
   const [legacyTarget] = useLocalStorage<'csv' | 'json' | 'yaml'>('reactToolBox_csvConverter_outputFmt', 'json');
   const [confirmLegacy, setConfirmLegacy] = useState(false);
-  const [work, setWork] = useState<Work | null>(null);
-  const [outputWork, setOutputWork] = useState<Work | null>(null);
+  const [work, setWork] = useState<Work | null>(kept.work);
+  const [outputWork, setOutputWork] = useState<Work | null>(kept.step === 'Output' ? kept.work : null);
   const [previous, setPrevious] = useState<Previous | null>(null);
   const [parseError, setParseError] = useState('');
-  const [step, setStep] = useState<Step>('Editor');
+  const [step, setStep] = useState<Step>(kept.step);
   const [rowPage, setRowPage] = useState(0);
   const [columnPage, setColumnPage] = useState(0);
   const [columnWidths, setColumnWidths] = useState<number[]>([]);
@@ -127,6 +140,8 @@ export default function TextTableTool() {
   const detected = useMemo(() => detectSource(deferredInput), [deferredInput]);
   const sourcePreview = resolvedSource(draft, detected);
   const errorId = `${workspaceId}-parse-error`;
+
+  useEffect(() => keepWork(work, step), [work, step]);
 
   useLayoutEffect(() => {
     if (focusPanel.current) {
@@ -206,7 +221,11 @@ export default function TextTableTool() {
 
   const updateSheet = (update: (sheet: Sheet) => Sheet) => {
     setPrevious(null);
-    setWork((current) => current && ({ ...current, sheet: update(current.sheet) }));
+    setWork((current) => {
+      if (!current) return current;
+      const sheet = update(current.sheet);
+      return sheet === current.sheet ? current : { ...current, sheet, edited: true };
+    });
   };
 
   const updateHeader = (column: number, value: string) =>

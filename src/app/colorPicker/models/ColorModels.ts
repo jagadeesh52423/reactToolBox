@@ -68,8 +68,3 @@ export interface ColorHistoryItem {
   timestamp: number;
 }
 
-// Notification Type
-export interface Notification {
-  message: string;
-  type: 'success' | 'error' | 'info';
-}

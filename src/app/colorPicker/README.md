@@ -77,11 +77,7 @@ colorPicker/
 │   ├── ColorPalettes.tsx
 │   ├── ColorWheelPicker.tsx
 │   ├── ColorHarmonyDisplay.tsx
-│   ├── ColorHistory.tsx
-│   └── Notification.tsx
-│
-├── utils/                   # Old utilities (kept for reference)
-│   └── colorUtils.ts
+│   └── ColorHistory.tsx
 │
 └── page.tsx                 # Next.js page
 ```

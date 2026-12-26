@@ -12,15 +12,20 @@ interface JsonPrimitiveEditorProps {
     isHighlighted: boolean;
     searchOptions: SearchOptions;
     onUpdate: (value: JSONValue) => void;
+    /** See JsonTreeView */
+    moves?: number;
 }
 
 export default function JsonPrimitiveEditor({
     value,
     isHighlighted,
     searchOptions,
-    onUpdate
+    onUpdate,
+    moves = 0
 }: JsonPrimitiveEditorProps) {
-    const [isEditing, setIsEditing] = useState(false);
+    // The moves at which the edit was opened: after another one it would overwrite a wrong item
+    const [editingAt, setEditingAt] = useState<number | null>(null);
+    const isEditing = editingAt === moves;
     const [editValue, setEditValue] = useState('');
     const [error, setError] = useState('');
     const editButtonRef = useRef<HTMLButtonElement>(null);
@@ -35,12 +40,12 @@ export default function JsonPrimitiveEditor({
 
     const parserService = getJsonParserService();
     const typeStyle = parserService.getTypeStyle(value);
+    const displayValue = stringifyExact(value);
 
     const startEditing = () => {
         if (isContainer(value)) return;
-        restoreFocus.current = true;
-        setIsEditing(true);
-        setEditValue(stringifyExact(value));
+        setEditingAt(moves);
+        setEditValue(displayValue);
         setError('');
     };
 
@@ -48,7 +53,8 @@ export default function JsonPrimitiveEditor({
         try {
             const parsedValue = parseExact(editValue) as JSONValue;
             onUpdate(parsedValue);
-            setIsEditing(false);
+            restoreFocus.current = true;
+            setEditingAt(null);
             setError('');
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Invalid JSON value');
@@ -56,7 +62,8 @@ export default function JsonPrimitiveEditor({
     };
 
     const cancelEdit = () => {
-        setIsEditing(false);
+        restoreFocus.current = true;
+        setEditingAt(null);
         setError('');
     };
 
@@ -154,8 +161,6 @@ export default function JsonPrimitiveEditor({
         );
     }
 
-    const displayValue = stringifyExact(value);
-
     return (
         <div className="flex items-center gap-2">
             <button
@@ -166,7 +171,8 @@ export default function JsonPrimitiveEditor({
                     color: getValueCSSColor(),
                     fontFamily: 'var(--jv-font-mono)',
                     ...(isHighlighted ? {
-                        background: 'var(--jv-search-highlight)',
+                        // On the panel colour, not on that of a hovered or selected row, which would lower the contrast
+                        background: 'linear-gradient(var(--jv-search-highlight), var(--jv-search-highlight)), var(--jv-bg-panel)',
                         padding: '2px 6px',
                         borderRadius: '4px',
                         boxShadow: '0 0 0 1px rgba(250, 204, 21, 0.4)',

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  removeExtraSpaces, toCamelCase, toConstantCase, toDotCase, toKebabCase, toPascalCase, toPathCase,
-  toSnakeCase, toTitleCase,
+  removeDuplicateLines, removeEmptyLines, removeExtraSpaces, sortLines, toCamelCase, toConstantCase, toDotCase,
+  toKebabCase, toPascalCase, toPathCase, toSnakeCase, toTitleCase,
 } from './textUtils';
 
 test('removing extra spaces keeps the lines', () => {
@@ -42,4 +42,27 @@ test('case converters handle acronyms, digits, punctuation and non-ASCII letters
   assert.equal(toConstantCase('app.config/path'), 'APP_CONFIG_PATH');
   assert.equal(toTitleCase('éclair über'), 'Éclair Über');
   assert.equal(toTitleCase('hELLO-world (test)'), 'Hello-world (Test)');
+});
+
+test('every identifier case splits at dots and slashes', () => {
+  const name = 'user.firstName/last-name';
+  assert.equal(toCamelCase(name), 'userFirstNameLastName');
+  assert.equal(toPascalCase(name), 'UserFirstNameLastName');
+  assert.equal(toSnakeCase(name), 'user_first_name_last_name');
+  assert.equal(toKebabCase(name), 'user-first-name-last-name');
+  assert.equal(toCamelCase('a.b\r\nc/d\n'), 'aB\r\ncD\n');
+});
+
+test('sorting ignores case and reads numbers by value', () => {
+  assert.equal(sortLines('item10\nbanana\nitem2\nApple\napple'), 'apple\nApple\nbanana\nitem2\nitem10');
+});
+
+test('line tools keep the line ending and the last line break', () => {
+  assert.equal(sortLines('b\r\na\r\n'), 'a\r\nb\r\n');
+  assert.equal(sortLines('b\na'), 'a\nb');
+  assert.equal(removeDuplicateLines('b\r\na\r\nb\r\nB\r\n'), 'b\r\na\r\nB\r\n');
+  assert.equal(removeDuplicateLines('a\na'), 'a');
+  assert.equal(removeEmptyLines('a\r\n\r\n \t\r\nb'), 'a\r\nb');
+  assert.equal(removeEmptyLines('\na\n\n'), 'a\n');
+  assert.equal(removeEmptyLines('\n\n'), '');
 });

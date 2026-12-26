@@ -73,8 +73,9 @@ export default function CronResultsPanel({
               </select>
             </div>
             <ol className="list-inside list-decimal divide-y divide-slate-200 dark:divide-slate-700">
-              {runs.map((run) => (
-                <li key={run.getTime()} className="py-2 text-sm">
+              {/* Keyed by position: Chromium misnumbers items that React moves or removes. */}
+              {runs.map((run, index) => (
+                <li key={index} className="py-2 text-sm">
                   <time dateTime={run.toISOString()} className="font-mono">{formatRun(run)}</time>
                   {run.note && <span className="block text-xs text-amber-700 dark:text-amber-300">{run.note}</span>}
                 </li>

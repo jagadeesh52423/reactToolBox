@@ -336,7 +336,7 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T)
 **Files to modify:**
 - Key tool components to use useLocalStorage for their input state
 
-**Risk:** Low. Need to handle SSR (check `typeof window`). Don't persist huge data (>1MB).
+**Risk:** Low. Need to handle SSR (check `typeof window`). A value over 1 MB, or one the browser has no room for, is not persisted: an older text is removed (an older list or setting is kept), the new value stays in memory until a reload, and the user is told once, until that input can be saved again.
 
 ---
 
@@ -378,29 +378,12 @@ export function useKeyboardShortcut(key: string, ctrl: boolean, callback: () => 
 ### 4.3 URL Sharing / Deep Linking
 
 **Approach:**
-1. Use Next.js `useSearchParams` to read/write URL params
+1. Use Next.js `useSearchParams` in each tool to read the URL params when it opens; the tools do not write them
 2. Apply to tools where state is shareable:
    - Regex Tester: `?pattern=...&flags=...&test=...`
    - Cron Parser: `?expr=...`
    - Timestamp Converter: `?ts=...`
    - Base64: `?input=...&mode=encode|decode`
-3. Create `src/hooks/useUrlState.ts`:
-```tsx
-export function useUrlState(key: string, defaultValue: string) {
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const value = searchParams.get(key) ?? defaultValue;
-  const setValue = (newValue: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set(key, newValue);
-    router.replace(`?${params.toString()}`, { scroll: false });
-  };
-  return [value, setValue] as const;
-}
-```
-
-**Files to create:**
-- `src/hooks/useUrlState.ts`
 
 **Files to modify:**
 - Selected tool components

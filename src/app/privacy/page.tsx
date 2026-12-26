@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   description: 'How React Toolbox handles your data and privacy.',
 };
 
-const LAST_UPDATED = '2026-05-10';
+const LAST_UPDATED = '2026-12-26';
 
 export default function PrivacyPage() {
   return (
@@ -33,22 +33,33 @@ export default function PrivacyPage() {
         client-side. Any text, JSON, SVG, code, or other content you paste into a tool is
         processed in your browser and is not transmitted to our servers.
       </p>
+      <p>
+        The code editors load from the public CDN <code>cdn.jsdelivr.net</code>, so jsDelivr
+        receives your IP address and normal request data, whatever your cookie choice. What you
+        type is not sent there.
+      </p>
 
       <h2>Local storage</h2>
       <p>
         We use your browser&apos;s <code>localStorage</code> to remember preferences such as
-        your theme (light/dark), recent inputs for some tools, and your cookie-consent choice
-        (key <code>cookie-consent</code>). This data stays on your device. You can clear it at
+        your theme (light/dark), recent inputs for some tools, and, if you were shown the cookie
+        banner, your choice (key <code>cookie-consent</code>). This data stays on your device. You can clear it at
         any time via your browser settings.
       </p>
 
       <h2>Analytics (optional, consent-gated)</h2>
       <p>
-        If analytics is enabled by the site operator and you click &ldquo;Accept&rdquo; on the
-        cookie banner, we may load Google Analytics 4 to record anonymous, aggregate usage
-        (page views, basic device info, IP-anonymized region). This helps us understand which
-        tools are useful. If you click &ldquo;Decline&rdquo;, no analytics scripts are loaded
-        and no analytics cookies are set.
+        The cookie banner, and &ldquo;Cookie settings&rdquo; at the bottom of the page, appear
+        only if analytics is enabled by the site operator. If you click &ldquo;Accept&rdquo; on
+        the banner, we may load Google Analytics 4 to record anonymous, aggregate usage (page
+        views, basic device info, IP-anonymized region). The address of the page you have open
+        is sent without anything after a <code>?</code> or <code>#</code>. This helps us
+        understand which tools are useful. If you click &ldquo;Decline&rdquo;, no analytics
+        scripts are loaded and no analytics cookies are set. You can change your choice at any
+        time with &ldquo;Cookie settings&rdquo;. Declining after you had accepted takes effect
+        at once in all open tabs of this site: no more analytics data is sent and the Google
+        Analytics cookies (<code>_ga</code>, <code>_ga_*</code>) are deleted. A script that was
+        already loaded stays in an open page, switched off, until you reload it.
       </p>
 
       <h2>Advertising</h2>
@@ -77,6 +88,7 @@ export default function PrivacyPage() {
       <h2>Your choices</h2>
       <ul>
         <li>Decline cookies — analytics will not load.</li>
+        <li>If analytics is enabled, change your mind later with &ldquo;Cookie settings&rdquo;.</li>
         <li>Clear browser storage — removes all preferences and consent state.</li>
         <li>Use the site without consent — all core tools work without analytics.</li>
       </ul>

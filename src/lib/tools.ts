@@ -141,17 +141,19 @@ export const categoryOrder: ToolCategory[] = [
 ];
 
 const aliases: Record<string, string> = {
-  '/jsonVisualizer': 'pretty print format beautify tree validate',
-  '/jsonSchema': 'ajv draft-07 validation linter check',
+  '/jsonVisualizer': 'pretty print format beautify tree validate json schema ajv draft-07 validation linter check',
   '/jsonCompare': 'diff merge',
   '/textCompare': 'diff lines words',
   [tableTool.path]: 'csv converter csvconverter text table editor texttable yml spreadsheet tsv delimiter markdown slack ascii box drawing grid',
-  '/timestampConverter': 'epoch milliseconds time',
-  '/cronParser': 'schedule crontab',
+  '/textUtilities': 'word count find replace regex regular expression sort lines remove duplicates empty lines trim camelcase pascalcase snake_case kebab-case',
+  '/markdownPreview': 'markdown to html export',
+  '/timestampConverter': 'epoch milliseconds microseconds nanoseconds time timezone',
+  '/cronParser': 'schedule crontab quartz',
   '/urlInspector': 'uri percent encode querystring link utm',
-  '/colorPicker': 'hex rgb hsl',
-  '/jwtDecoder': 'json web token bearer claims base64url',
-  '/checksum': 'sha256 sha 256 digest fingerprint',
+  '/colorPicker': 'hex rgb hsl contrast gradient',
+  '/jwtDecoder': 'json web token bearer claims base64url exp expiry expired expiration date',
+  '/base64': 'decode file download binary data url',
+  '/checksum': 'sha256sum sha 256 digest fingerprint',
   '/uuidGenerator': 'guid random',
   '/mermaidEditor': 'flowchart sequence graph',
 };

@@ -18,6 +18,9 @@ interface RegexInputBarProps {
     onPatternChange: (pattern: string) => void;
     onFlagToggle: (flag: keyof Flags) => void;
     onPresetSelect: (pattern: string) => void;
+    literal: { source: string; flags: string } | null;
+    keepSlashes: boolean;
+    onKeepSlashesChange: (keep: boolean) => void;
 }
 
 /**
@@ -33,6 +36,9 @@ export default function RegexInputBar({
     onPatternChange,
     onFlagToggle,
     onPresetSelect,
+    literal,
+    keepSlashes,
+    onKeepSlashesChange,
 }: RegexInputBarProps) {
     const flagKeys: (keyof Flags)[] = ['g', 'i', 'm', 's', 'u'];
     const flagLabels = {
@@ -83,6 +89,19 @@ export default function RegexInputBar({
                 {/* Presets dropdown */}
                 <PresetsDropdown onSelect={onPresetSelect} />
             </div>
+
+            {literal && (
+                <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+                    <p role="status" className="min-w-0 break-all">
+                        {keepSlashes
+                            ? 'The slashes are matched as characters.'
+                            : <>Read as pattern <code>{literal.source}</code> with {literal.flags ? <>flags <code>{literal.flags}</code></> : 'no flags'}.</>}
+                    </p>
+                    <button type="button" className="tool-secondary" onClick={() => onKeepSlashesChange(!keepSlashes)}>
+                        {keepSlashes ? 'Read as /pattern/flags' : 'Match the slashes instead'}
+                    </button>
+                </div>
+            )}
 
             {/* Error message */}
             {error && (

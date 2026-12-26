@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
@@ -13,6 +14,8 @@ export default function LayoutWrapper({ children }: { children: React.ReactNode 
   const [collapsed, setCollapsed] = useLocalStorage('sidebarCollapsed', false);
   const [saved, setSaved] = useLocalStorage<string[]>('reactToolBox_favorites', []);
   const paths = getFavoriteToolPaths(saved);
+  // The Base64 tool used to save its input, which may be a password.
+  useEffect(() => { try { localStorage.removeItem('reactToolBox_base64_input'); } catch { /* storage is blocked */ } }, []);
   function toggle(path: string) {
     setSaved(previous => {
       const favorites = getFavoriteToolPaths(previous);

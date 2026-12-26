@@ -36,6 +36,7 @@ const parseFlow = (source: string): Promise<FlowGraph | null> => {
   return parsed;
 };
 import { labelFallback } from '../utils/labelFallback';
+import { stripFence } from '../utils/stripFence';
 import { exportDiagram, exportName, type ExportAction } from '../utils/diagramExport';
 import { colorArrowheads } from '../utils/arrowheads';
 import { describeError, LOAD_FAILED, MAX_CODE_LENGTH, type CodeError } from '../utils/codeError';
@@ -671,12 +672,26 @@ const MermaidEditor: React.FC = () => {
 
   const handleEditorMount: OnMount = (editor, api) => {
     setMonaco({ editor, api });
-    // Tab indents, so Escape lets the next Tab leave the editor.
-    editor.onKeyDown(({ keyCode }) => {
-      if (keyCode === api.KeyCode.Escape) editor.updateOptions({ tabFocusMode: true });
-      else if (keyCode !== api.KeyCode.Tab && keyCode !== api.KeyCode.Shift) editor.updateOptions({ tabFocusMode: false });
+    // The context menu's Paste has no paste event for handlePaste to catch, so it is undone and repeated without the fence.
+    editor.onDidPaste(({ range }) => {
+      const text = editor.getModel()?.getValueInRange(range) ?? '';
+      const code = stripFence(text);
+      if (code !== text) queueMicrotask(() => {
+        editor.trigger('mermaid-fence', 'undo', null);
+        editor.trigger('mermaid-fence', 'paste', { text: code });
+      });
     });
-    editor.onDidBlurEditorText(() => editor.updateOptions({ tabFocusMode: false }));
+  };
+
+  // Replaces the paste itself, so that one undo returns to the text before it.
+  const handlePaste = (event: React.ClipboardEvent) => {
+    const text = event.clipboardData.getData('text/plain');
+    const code = stripFence(text);
+    if (code === text) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (monaco?.editor.hasTextFocus()) monaco.editor.trigger('keyboard', 'paste', { text: code });
+    else document.execCommand('insertText', false, code);
   };
 
   const goTo = ({ line, from }: NonNullable<CodeError['place']>) => {
@@ -755,7 +770,7 @@ const MermaidEditor: React.FC = () => {
     setToastUndoes(hasCode);
     showToast(message, 'info', 8000);
   };
-  const loadCode = (next: string) => replaceCode(next, 'Code loaded');
+  const loadCode = (next: string) => replaceCode(stripFence(next), 'Code loaded');
   const loadSample = (next: string) => replaceCode(next, 'Sample loaded');
 
   const notify = (message: string, type: 'success' | 'error') => {
@@ -949,7 +964,7 @@ const MermaidEditor: React.FC = () => {
             id={`${stepsId}-Code-panel`}
             role="tabpanel"
             aria-labelledby={`${stepsId}-Code-tab`}
-            className={styling ? 'hidden' : `group min-h-0 min-w-0 max-md:[grid-area:1/1] ${phonePane === 'edit' ? '' : 'max-md:invisible'} ${isEditorVisible ? '' : 'md:hidden'}`}
+            className={styling ? 'hidden' : `min-h-0 min-w-0 max-md:[grid-area:1/1] ${phonePane === 'edit' ? '' : 'max-md:invisible'} ${isEditorVisible ? '' : 'md:hidden'}`}
           >
             <div className="tool-panel flex h-full min-w-0 flex-col overflow-hidden">
               <div className="tool-toolbar shrink-0 rounded-t-[inherit]" role="group" aria-label="Diagram source">
@@ -961,7 +976,7 @@ const MermaidEditor: React.FC = () => {
                 </button>
               </div>
 
-              <div className="min-h-0 flex-1">
+              <div className="min-h-0 flex-1" onPasteCapture={handlePaste}>
                 <ResilientMonacoEditor
                   label="Mermaid code"
                   language="mermaid"
@@ -989,9 +1004,6 @@ const MermaidEditor: React.FC = () => {
                   }}
                 />
               </div>
-              <p className={`${STATUS} max-md:hidden`}>
-                <span className="invisible group-focus-within:visible">Press Esc, then Tab to leave the editor.</span>
-              </p>
             </div>
           </div>
 

@@ -152,4 +152,16 @@ assert.deepStrictEqual(
 if (originalZone === undefined) delete process.env.TZ;
 else process.env.TZ = originalZone;
 
+// Quartz `?` in the day fields
+for (const [quartz, plain] of [['0 0 9 * * ?', '0 0 9 * * *'], ['0 0 9 ? * MON', '0 0 9 * * MON']]) {
+  const parsed = parseCronExpression(quartz);
+  assert.ok(parsed.isValid, quartz);
+  assert.equal(parsed.note, undefined, quartz);
+  assert.equal(parsed.description, parseCronExpression(plain).description, quartz);
+  assert.deepStrictEqual(getNextRuns(quartz, 3, start), getNextRuns(plain, 3, start), quartz);
+}
+assert.match(parseCronExpression('0 0 0 ? * 2-6').note ?? '', /Quartz/);
+for (const expression of ['0 0 0 * * 2', '0 0 0 ? * */2']) assert.equal(parseCronExpression(expression).note, undefined, expression);
+assert.equal(parseCronExpression('0 ? * * *').isValid, false);
+
 console.log('cronUtils: all checks passed');

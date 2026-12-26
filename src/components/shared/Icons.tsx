@@ -49,25 +49,6 @@ export function ChevronRightIcon({ className = '', size = 16 }: IconProps) {
     );
 }
 
-export function HomeIcon({ className = '', size = 20 }: IconProps) {
-    return (
-        <svg
-            className={className}
-            width={size}
-            height={size}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        >
-            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-            <polyline points="9 22 9 12 15 12 15 22" />
-        </svg>
-    );
-}
-
 // File Icons
 export function FolderOpenIcon({ className = '', size = 20 }: IconProps) {
     return (
@@ -285,25 +266,6 @@ export function FilterIcon({ className = '', size = 16 }: IconProps) {
     );
 }
 
-export function EyeIcon({ className = '', size = 16 }: IconProps) {
-    return (
-        <svg
-            className={className}
-            width={size}
-            height={size}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        >
-            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-            <circle cx="12" cy="12" r="3" />
-        </svg>
-    );
-}
-
 export function EyeOffIcon({ className = '', size = 16 }: IconProps) {
     return (
         <svg
@@ -461,45 +423,6 @@ export function BracketsIcon({ className = '', size = 16 }: IconProps) {
     );
 }
 
-export function TypeIcon({ className = '', size = 16 }: IconProps) {
-    return (
-        <svg
-            className={className}
-            width={size}
-            height={size}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        >
-            <polyline points="4 7 4 4 20 4 20 7" />
-            <line x1="9" y1="20" x2="15" y2="20" />
-            <line x1="12" y1="4" x2="12" y2="20" />
-        </svg>
-    );
-}
-
-export function ToggleLeftIcon({ className = '', size = 16 }: IconProps) {
-    return (
-        <svg
-            className={className}
-            width={size}
-            height={size}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        >
-            <rect x="1" y="5" width="22" height="14" rx="7" ry="7" />
-            <circle cx="8" cy="12" r="3" />
-        </svg>
-    );
-}
-
 export function LayersIcon({ className = '', size = 16 }: IconProps) {
     return (
         <svg
@@ -557,44 +480,6 @@ export function PlusCircleIcon({ className = '', size = 16 }: IconProps) {
             <circle cx="12" cy="12" r="10" />
             <line x1="12" y1="8" x2="12" y2="16" />
             <line x1="8" y1="12" x2="16" y2="12" />
-        </svg>
-    );
-}
-
-export function MinusCircleIcon({ className = '', size = 16 }: IconProps) {
-    return (
-        <svg
-            className={className}
-            width={size}
-            height={size}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        >
-            <circle cx="12" cy="12" r="10" />
-            <line x1="8" y1="12" x2="16" y2="12" />
-        </svg>
-    );
-}
-
-export function PencilIcon({ className = '', size = 16 }: IconProps) {
-    return (
-        <svg
-            className={className}
-            width={size}
-            height={size}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        >
-            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
         </svg>
     );
 }
@@ -685,65 +570,7 @@ export function TreeIcon({ className = '', size = 16 }: IconProps) {
     );
 }
 
-export function EqualsIcon({ className = '', size = 16 }: IconProps) {
-    return (
-        <svg
-            className={className}
-            width={size}
-            height={size}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        >
-            <line x1="5" y1="9" x2="19" y2="9" />
-            <line x1="5" y1="15" x2="19" y2="15" />
-        </svg>
-    );
-}
-
 // Text Utility Icons
-export function CopyIcon({ className = '', size = 20 }: IconProps) {
-    return (
-        <svg
-            className={className}
-            width={size}
-            height={size}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        >
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-        </svg>
-    );
-}
-
-export function TextIcon({ className = '', size = 20 }: IconProps) {
-    return (
-        <svg
-            className={className}
-            width={size}
-            height={size}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-        >
-            <polyline points="4 7 4 4 20 4 20 7" />
-            <line x1="9" y1="20" x2="15" y2="20" />
-            <line x1="12" y1="4" x2="12" y2="20" />
-        </svg>
-    );
-}
-
 export function CaseUpperIcon({ className = '', size = 20 }: IconProps) {
     return (
         <svg
@@ -826,39 +653,6 @@ export function ReplaceIcon({ className = '', size = 20 }: IconProps) {
             <path d="m21 12-9 9" />
             <path d="m21.5 3.5-9.5 9.5" />
             <path d="M16 3h5v5" />
-        </svg>
-    );
-}
-
-// Type indicator icons (filled)
-export function StringTypeIcon({ className = '', size = 14 }: IconProps) {
-    return (
-        <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
-            <path d="M9.93 13.5h4.14L15.5 17h2l-4.8-12h-1.4l-4.8 12h2l1.43-3.5zm.63-1.54L12 7.5l1.44 4.46h-2.88z"/>
-        </svg>
-    );
-}
-
-export function NumberTypeIcon({ className = '', size = 14 }: IconProps) {
-    return (
-        <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
-            <path d="M4 17h2v-3h3v-2H6V9h3V7H4v10zm14-8h-3v2h3v2h-3v2h3v2h-5V7h5v2z"/>
-        </svg>
-    );
-}
-
-export function BooleanTypeIcon({ className = '', size = 14 }: IconProps) {
-    return (
-        <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
-        </svg>
-    );
-}
-
-export function NullTypeIcon({ className = '', size = 14 }: IconProps) {
-    return (
-        <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 2C6.47 2 2 6.47 2 12s4.47 10 10 10 10-4.47 10-10S17.53 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm3.59-13L12 10.59 8.41 7 7 8.41 10.59 12 7 15.59 8.41 17 12 13.41 15.59 17 17 15.59 13.41 12 17 8.41z"/>
         </svg>
     );
 }

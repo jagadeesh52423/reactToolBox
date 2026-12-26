@@ -6,7 +6,7 @@ export function useFileIO() {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const downloadFile = useCallback(
-    (content: string, filename: string, mimeType: string = 'text/plain') => {
+    (content: BlobPart, filename: string, mimeType: string = 'text/plain') => {
       const blob = new Blob([content], { type: mimeType });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');

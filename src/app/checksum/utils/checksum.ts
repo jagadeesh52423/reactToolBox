@@ -14,9 +14,11 @@ export async function sha256(source: string | Blob): Promise<string> {
 }
 
 export function compareChecksum(expected: string, actual: string) {
-  const value = expected.trim();
-  if (!value) return '';
-  if (!/^[a-f0-9]{64}$/i.test(value)) return 'Enter 64 hexadecimal characters.';
+  const text = expected.trim();
+  if (!text) return '';
+  // Also takes a `sha256sum` line ("hash  file") and "sha256:hash".
+  const value = /^(?:sha-?256:\s*)?([a-f0-9]{64})(?:[ \t]+.*)?$/i.exec(text)?.[1];
+  if (!value) return 'Enter 64 hexadecimal characters.';
   if (!actual) return '';
   return value.toLowerCase() === actual ? 'Checksums match.' : 'Checksums do not match.';
 }

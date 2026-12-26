@@ -269,6 +269,7 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
     const handleJsonChange = useCallback((value: string) => {
         clearTreeHistory();
         setShowPrettifyOptions(false);
+        treeViewRef.current?.closeForms();
         setJsonInput(value);
     }, [clearTreeHistory, setJsonInput]);
 
@@ -285,6 +286,7 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
         if (clearedInput === null || clearedInput === jsonInput) return;
 
         history.pushState('restore cleared input');
+        treeViewRef.current?.closeForms();
         setJsonInput(clearedInput);
         setClearedInput(null);
         showToast({ type: ToastType.SUCCESS, message: 'Input restored' });
@@ -587,8 +589,8 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
             }
             return next;
         });
-        // Focus the target node
-        treeNavigation.setFocusedPath(path);
+        // Focus the target node; a copy, so that going to the same node again opens the way to it again
+        treeNavigation.setFocusedPath([...path]);
         // Close command palette
         commandPalette.close();
     }, [treeNavigation, commandPalette]);
@@ -601,6 +603,7 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
         const previous = history.undo();
         if (previous === null) return;
 
+        treeViewRef.current?.closeForms();
         setJsonInput(previous);
         showToast({ type: ToastType.SUCCESS, message: 'Undo' });
     }, [history, setJsonInput, showToast]);
@@ -609,6 +612,7 @@ export function useJsonVisualizer(options: UseJsonVisualizerOptions = {}): UseJs
         const next = history.redo();
         if (next === null) return;
 
+        treeViewRef.current?.closeForms();
         setJsonInput(next);
         showToast({ type: ToastType.SUCCESS, message: 'Redo' });
     }, [history, setJsonInput, showToast]);

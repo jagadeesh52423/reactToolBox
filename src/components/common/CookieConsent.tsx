@@ -1,16 +1,56 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { bootstrapProviders, getEnabledProviders } from '@/lib/analytics/registry';
 
 const STORAGE_KEY = 'cookie-consent';
 const CONSENT_EVENT = 'consent-changed';
+const REOPEN_EVENT = 'consent-reopen';
 
 type ConsentValue = 'accepted' | 'declined';
 
-export default function CookieConsent() {
-  const [visible, setVisible] = useState(false);
+export function CookieSettingsButton({ className }: { className: string }) {
+  const [configured, setConfigured] = useState(false);
 
   useEffect(() => {
+    bootstrapProviders();
+    setConfigured(getEnabledProviders().length > 0);
+  }, []);
+
+  if (!configured) return null;
+
+  return (
+    <button
+      type="button"
+      className={className}
+      // The button travels with the event so focus can return to it: Safari does not focus clicked buttons.
+      onClick={(e) =>
+        window.dispatchEvent(new CustomEvent(REOPEN_EVENT, { detail: e.currentTarget }))
+      }
+    >
+      Cookie settings
+    </button>
+  );
+}
+
+export default function CookieConsent() {
+  const [visible, setVisible] = useState(false);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const declineRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    // Without analytics there is nothing to consent to.
+    bootstrapProviders();
+    if (!getEnabledProviders().length) return;
+
+    const reopen = (event: Event) => {
+      openerRef.current = (event as CustomEvent<HTMLElement>).detail;
+      flushSync(() => setVisible(true));
+      declineRef.current?.focus();
+    };
+    window.addEventListener(REOPEN_EVENT, reopen);
+
     try {
       const stored = window.localStorage.getItem(STORAGE_KEY) as ConsentValue | null;
       if (stored !== 'accepted' && stored !== 'declined') {
@@ -19,6 +59,8 @@ export default function CookieConsent() {
     } catch {
       setVisible(true);
     }
+
+    return () => window.removeEventListener(REOPEN_EVENT, reopen);
   }, []);
 
   const persist = (value: ConsentValue) => {
@@ -29,6 +71,8 @@ export default function CookieConsent() {
     }
     window.dispatchEvent(new Event(CONSENT_EVENT));
     setVisible(false);
+    openerRef.current?.focus({ preventScroll: true });
+    openerRef.current = null;
   };
 
   if (!visible) return null;
@@ -54,6 +98,7 @@ export default function CookieConsent() {
         </p>
         <div className="flex items-center gap-2 self-stretch sm:self-auto">
           <button
+            ref={declineRef}
             type="button"
             onClick={() => persist('declined')}
             className="px-4 py-2 rounded-lg text-sm font-medium border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"

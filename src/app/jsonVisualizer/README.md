@@ -29,8 +29,7 @@ jsonVisualizer/
 ├── services/
 │   ├── JsonParserService.ts    # Parsing, validation, formatting
 │   ├── JsonSearchService.ts    # Search with strategy pattern
-│   ├── JsonMutationService.ts  # Update and delete operations
-│   └── index.ts                # Service exports
+│   └── JsonMutationService.ts  # Update and delete operations
 ├── hooks/
 │   └── useJsonVisualizer.ts    # React state management
 ├── components/
@@ -39,9 +38,7 @@ jsonVisualizer/
 │   ├── JsonViewerPanel.tsx     # Right panel (tree, search)
 │   ├── JsonTreeView.tsx        # Recursive tree component
 │   ├── JsonPrimitiveEditor.tsx # Primitive value editing
-│   ├── SearchControls.tsx      # Search input and options
-│   ├── PrettifyDropdown.tsx    # Prettify options dropdown
-│   └── ToastNotification.tsx   # Toast notifications
+│   └── SearchControls.tsx      # Search input and options
 ├── page.tsx                    # Page wrapper
 └── README.md                   # This file
 ```
@@ -180,7 +177,6 @@ interface MutationResult {
 ```
 JsonVisualizerRefactored (orchestrator)
 ├── JsonInputPanel
-│   └── PrettifyDropdown
 ├── JsonViewerPanel
 │   ├── SearchControls
 │   └── JsonTreeView (recursive)
@@ -192,7 +188,7 @@ JsonVisualizerRefactored (orchestrator)
 
 1. User enters JSON text → `handleJsonChange`
 2. Parser validates → updates `parsedJson` or `error`
-3. Tree renders from `parsedJson`
+3. Tree renders from `parsedJson`, 100 children of an array or object at a time ("Show more"), plus search matches and the items navigated to or changed; deep levels start collapsed when open ones would take over 5,000 rows
 4. User searches → debounced search triggers
 5. Tree nodes check visibility/highlight via SearchService
 6. User edits value → MutationService updates immutably
@@ -222,8 +218,6 @@ JsonVisualizerRefactored (orchestrator)
 - `components/JsonInputPanel.tsx` - Input panel
 - `components/JsonViewerPanel.tsx` - Viewer panel
 - `components/SearchControls.tsx` - Search UI
-- `components/PrettifyDropdown.tsx` - Prettify UI
-- `components/ToastNotification.tsx` - Toast UI
 
 ## Improvements Over Original
 

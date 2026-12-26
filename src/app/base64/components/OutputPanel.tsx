@@ -4,10 +4,14 @@ import React, { useRef } from 'react';
 import CopyButton from '@/components/common/CopyButton';
 import PanelHeader from '@/components/common/PanelHeader';
 import CodeEditor from '@/components/common/CodeEditor';
+import { DownloadIcon } from '@/components/shared/Icons';
+import { useFileIO } from '@/hooks/useFileIO';
+import { decodedFileName } from '../utils/base64Text';
 
 interface OutputPanelProps {
     output: string;
     error: string | null;
+    binary?: Uint8Array<ArrayBuffer>;
     mode: 'encode' | 'decode';
     canReuse: boolean;
     onReuse: () => void;
@@ -23,11 +27,13 @@ interface OutputPanelProps {
 export default function OutputPanel({
     output,
     error,
+    binary,
     mode,
     canReuse,
     onReuse,
     onUndoReuse,
 }: OutputPanelProps) {
+    const { downloadFile } = useFileIO();
     const reuseButton = useRef<HTMLButtonElement>(null);
     const title = mode === 'encode' ? 'Base64 Output' : 'Decoded Text Output';
 
@@ -60,6 +66,12 @@ export default function OutputPanel({
                         <div className="bg-red-50 dark:bg-red-900/20 p-3 rounded border border-red-200 dark:border-red-500/30">
                             <p className="text-red-500 dark:text-red-400 text-sm">{error}</p>
                         </div>
+                        {binary && (
+                            <button type="button" className="tool-primary mt-3" onClick={() => downloadFile(binary, decodedFileName(binary), 'application/octet-stream')}>
+                                <DownloadIcon size={16} />
+                                Download {decodedFileName(binary)}
+                            </button>
+                        )}
                     </div>
                 ) : output ? (
                     <CodeEditor
