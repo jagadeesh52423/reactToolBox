@@ -158,7 +158,7 @@ Generate unique identifiers in bulk:
 
 ## 🛠️ Technology Stack
 
-- **Framework**: [Next.js 15](https://nextjs.org/) with App Router
+- **Framework**: [Next.js 16](https://nextjs.org/) with App Router
 - **Language**: [TypeScript](https://www.typescriptlang.org/)
 - **UI Library**: [React 19](https://reactjs.org/)
 - **Styling**: [Tailwind CSS](https://tailwindcss.com/)
@@ -169,7 +169,7 @@ Generate unique identifiers in bulk:
 ## 🚀 Getting Started
 
 ### Prerequisites
-- Node.js 18+
+- Node.js 20.9+
 - npm, yarn, pnpm, or bun
 
 ### Installation
